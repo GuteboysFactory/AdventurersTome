@@ -23,14 +23,15 @@ function clear() {
 function flagAt(point) {
   const zoom=globalThis.canvas?.stage?.scale.x||1;
   const padding=Math.min(80,7/zoom);
+  const size=api()?.partyTravel?.flagScale?.()??1;
   return (api()?.travelPlanner?.freeHandles?.()||[]).flatMap((handle,index,handles)=>{
     const {flag}=handle;
     const overlap=handles.slice(0,index).filter(row=>row.flag.x===flag.x&&row.flag.y===flag.y).length;
     const lean=overlap===0?0:(overlap%2?1:-1)*Math.ceil(overlap/2)*10;
     const fly=overlap%2?-1:1;
-    const x=point.x-flag.x-lean,y=point.y-flag.y;
+    const x=(point.x-flag.x)/size-lean,y=(point.y-flag.y)/size,margin=padding/size;
     const left=Math.min(-8,fly*32), right=Math.max(8,fly*32);
-    return y>=-42-padding&&y<=7+padding&&x>=left-padding&&x<=right+padding?
+    return y>=-42-margin&&y<=7+margin&&x>=left-margin&&x<=right+margin?
       [{handle,gap:Math.abs(x-fly*13)+Math.abs(y+25)}]:[];
   }).sort((a,b)=>a.gap-b.gap)[0]?.handle;
 }
@@ -108,10 +109,11 @@ function pointerDown(event) {
   const scale=canvas.stage?.scale.x||1;
   let handle=drawHandle, kind='draw', projected;
   if (!handle) {
+    const size=api()?.partyTravel?.flagScale?.()??1;
     const candidates=editor.routeHandles().map(handle=>{
       const flag=editor.groupStart(handle);
       const offset={x:point.x-flag.x,y:point.y-flag.y};
-      const onFlag=offset.x>=-7&&offset.x<=34&&offset.y>=-42&&offset.y<=7;
+      const onFlag=offset.x>=-7*size&&offset.x<=34*size&&offset.y>=-42*size&&offset.y<=7*size;
       return {handle,onFlag,gap:Math.abs(offset.x)+Math.abs(offset.y+18)};
     });
     handle=candidates.filter(row=>row.onFlag).sort((a,b)=>a.gap-b.gap)[0]?.handle;

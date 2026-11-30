@@ -112,7 +112,11 @@
         <p>{{settings.campaignSubtitle}}</p>
         <div class="at-compass"><i class="fa-regular fa-compass"></i></div>
         <div class="at-status-block"><span>Latest Session</span><strong>{{latestSessionDisplay}}</strong></div>
-        <div class="at-status-block" data-at-index-region="home-sidebar-location"><span>Current Location</span><strong>{{settings.currentLocation}}</strong>{{#if isGM}}<button type="button" class="at-secondary" data-party-change-location>Change party location…</button>{{/if}}</div>
+        <div class="at-status-block at-sidebar-location" data-at-index-region="home-sidebar-location">
+          <span>Current Location</span>
+          <strong data-party-home-status>{{settings.partyLocationStatus}}</strong>
+          {{#if isGM}}<button type="button" class="at-secondary" data-party-change-location>Change party location…</button>{{/if}}
+        </div>
       </section>
       {{/if}}
 
@@ -135,7 +139,7 @@
     <section class="at-hero">
       <div class="at-mobile-campaign">
         <span>{{settings.campaignTitle}}</span>
-        <strong data-at-index-region="home-mobile-location"><i class="fa-solid fa-location-dot"></i> {{settings.currentLocation}}</strong>
+        <strong data-at-index-region="home-mobile-location"><i class="fa-solid fa-location-dot"></i> <span data-party-home-summary>{{settings.currentLocation}}</span></strong>
         {{#if isGM}}<button type="button" class="at-secondary" data-party-change-location>Change party location…</button>{{/if}}
       </div>
       <div class="at-hero-copy">
@@ -152,11 +156,10 @@
         <div><span><i class="fa-solid fa-earth-europe"></i> World Entries</span><strong>{{stats.world}}</strong></div>
         <div><span><i class="fa-solid fa-book-open"></i> Latest Session</span><strong>{{latestSessionDisplay}}</strong></div>
         <div class="at-glance-location" data-at-index-region="home-party-location">
-          {{#if settings.partyLocationCanFocus}}
-          <button type="button" class="at-glance-location-link" data-party-location title="Show the party on the map"><span><i class="fa-solid fa-flag" aria-hidden="true"></i> Party Location</span><strong>{{settings.currentLocation}}</strong></button>
-          {{else}}
-          <div class="at-glance-location-link"><span><i class="fa-solid fa-flag" aria-hidden="true"></i> Party Location</span><strong>{{settings.currentLocation}}</strong></div>
-          {{/if}}
+          <button type="button" class="at-glance-location-link" data-party-location title="Show the party on the map" {{#unless settings.partyLocationCanFocus}}disabled{{/unless}}>
+            <span><i class="fa-solid fa-flag" aria-hidden="true"></i> Party Location</span>
+            <strong data-party-home-status>{{settings.partyLocationStatus}}</strong>
+          </button>
         </div>
       </div>{{/if}}
     </section>

@@ -21,6 +21,22 @@ export function foundryGeneration() {
   return Number.isFinite(major) ? major : 0;
 }
 
+export function isRetiredTemplateSetting(key) {
+  if (key !== "core.gridTemplates" && key !== "core.coneTemplateType") return false;
+  return foundryGeneration() >= 14;
+}
+
+export function setControlIconVisibility(icon, visible) {
+  if (!icon) return;
+  if (foundryGeneration() < 14) {
+    icon.refresh({visible});
+    return;
+  }
+  if (icon.visible === visible) return;
+  icon.visible = visible;
+  globalThis.foundry?.canvas?.interaction?.MouseInteractionManager?.emulateMoveEvent?.();
+}
+
 export function foundryPlatformInfo() {
   return Object.freeze({
     generation: foundryGeneration(),

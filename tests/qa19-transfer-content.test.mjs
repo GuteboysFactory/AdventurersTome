@@ -41,3 +41,18 @@ test('Native content import reuses canonical Tome folders; standalone fallback r
  const game={modules:{get:()=>({api:{folderQuickCreate:{bootstrap:async()=>canonical}}})}},scope=vm.createContext({MODULE_ID:'adventurers-tome',game,createJournalFolder:async name=>{writes++;return {id:name};}});vm.runInContext(source.slice(start,end),scope);
  const result=await scope.ensureImportFolders();assert.equal(writes,0);assert.equal(result.worldCategories.contact.id,'contact');game.modules={get:()=>({api:{}})};assert.equal((await scope.ensureImportFolders()).sessions.id,'Sessions');assert.equal(writes,9);
 });
+
+test('Legacy import history leaves the transfer window renderable and keeps Undo available', () => {
+ const source=fs.readFileSync(new URL('../scripts/adventurers-tome.js',import.meta.url),'utf8');
+ const start=source.indexOf('function getImportHistoryView('),end=source.indexOf('async function addImportHistory(',start);
+ const scope=vm.createContext({
+  game:{i18n:{lang:'en'}}, IMPORT_MODES:{},
+  getImportHistory:()=>[null,'old entry',{timestamp:'not a date',transactionId:'legacy'},{timestamp:1764518400000}],
+  getLastImportUndo:()=>({transactionId:'legacy'})
+ });
+ vm.runInContext(source.slice(start,end),scope);
+ const [legacy,dated]=scope.getImportHistoryView();
+ assert.equal(legacy.when,'Unknown date');
+ assert.equal(legacy.canUndo,true);
+ assert.notEqual(dated.when,'Unknown date');
+});

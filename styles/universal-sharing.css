@@ -190,6 +190,32 @@
 .adventurers-tome-share-body strong,
 .adventurers-tome-share-body b { color: #f0d9a6; }
 .adventurers-tome-share-body a { color: #e7c373; }
+.adventurers-tome-share-body .at-doc-chat-summary > div { min-width: 0; }
+.adventurers-tome-share-body button.at-tome-chat-link {
+  display: inline-block;
+  max-width: 100%;
+  height: auto;
+  padding: .33rem .55rem;
+  border: 1px solid #aa8149;
+  border-radius: 4px;
+  background: #372719;
+  color: #fff0c8;
+  font: inherit;
+  font-weight: 600;
+  line-height: 1.35;
+  text-align: start;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+.adventurers-tome-share-body button.at-tome-chat-link:is(:hover, :focus-visible) {
+  background: #4a3522;
+  color: #fff8e6;
+}
+.adventurers-tome-share-body button.at-tome-chat-link:focus-visible {
+  outline: 2px solid #f4ca7d;
+  outline-offset: 2px;
+}
 .adventurers-tome-share-body blockquote {
   margin: .65em 0;
   padding: .4em .7em;

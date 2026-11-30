@@ -200,7 +200,7 @@ Du kan stänga av **Show dice on the map** och ändå följa slaget tärning fö
 
 1. Öppna till exempel en läsbar Journal-sida i Foundry och markera bara de två meningar spelarna ska få. Håll kvar markeringen medan du klickar på **Send to Chat** eller **Whisper…** i verktygsraden vid den markerade texten. Tome-fönstret kan vara stängt.
 2. För offentlig delning, klicka **Send to Chat**. För ett källbundet utdrag öppnas en meny där du sedan väljer **Public Chat**. Använd **Whisper…** för att själv kryssa i mottagare och klicka sedan på **Whisper**. Prova från ett spelarkonto att rätt utdrag landade i chatten.
-3. För en hel post använder du **Send to Chat** på posten, Tomes delningsikon i huvudraden eller pratbubblan i sidhuvudet på ett kompatibelt Foundry-blad. I delningsmenyn väljer du **Public Chat** eller **Whisper…**. En Tome-ögonblicksbild innehåller spelarvända fält. En källänk kräver att mottagaren kan öppna källan.
+3. För en hel post använder du **Send to Chat** på posten, Tomes delningsikon i huvudraden eller pratbubblan i sidhuvudet på ett kompatibelt Foundry-blad. I delningsmenyn väljer du **Public Chat** eller **Whisper…**. En Tome-ögonblicksbild innehåller spelarvända fält. En källänk kräver att mottagaren kan öppna källan. I chatten öppnar **Open … in Tome** den delade posten direkt i Tome. Länkar som delas från ett karaktärsblad öppnar bladet eller föremålet i Foundry.
 4. Du kan dela bilder och tabeller där markeringsverktyget stöder det. Om offentlig delning är otillgänglig, kontrollera åtkomsten till dokumentet och den aktuella sidan från mottagarens konto.
 
 ### Visa tokenporträtt och välj vem som talar
@@ -290,16 +290,18 @@ Högerklicka på en ledig del av kartan och välj **Open character sheet** för 
 ### Börja resan och ge en spelare flaggan
 <!-- tome-manual party-flag|guide|gm|party flag party location driver move set party position gruppflagga -->
 
-1. Högerklicka på en kartnål och välj **Set party position**, eller gå via **Home → Current Location → Change party location…** och välj en platsnål. Båda flyttar gruppflaggan. **Home → Party Location** öppnar kartan vid flaggan.
-2. Högerklicka på flaggan och välj **Who can move this flag?**. Välj spelaren och klicka **Save**. Spelaren kan sedan dra flaggan på en tillgänglig karta. För att återta kontrollen välj **GM only**.
+1. Högerklicka på en kartnål och välj **Set party position**, eller gå via **Home → Current Location → Change party location…** och välj en platsnål. Båda flyttar gruppflaggan. **Home → Party Location** visar platsen vid flaggan eller **On the road**. Klicka för att öppna kartan vid flaggan.
+2. Högerklicka på flaggan och välj **Who can move this flag?**. Välj spelaren och klicka **Save**. Spelaren kan sedan dra flaggan på en tillgänglig karta. För att återta kontrollen välj **GM only**. Som GM kan du även välja **Party flag size…** för att ändra storleken för alla i världen.
 3. Välj **Open Travel Planner…** om du behöver delmål, planering eller händelser. Aktivera planeraren för resan och välj en **Session log** om du vill knyta resan till en session. Spara inställningarna.
+4. Högerklicka på kartan och välj **Add to map → Primary world map…**. Välj spelvärldens karta och ge spelarna åtkomst till scenen. **Party Location** fortsätter visa flaggan på den kartan när gruppen besöker andra scener. Välj **Automatic** om Home ska följa den aktuella flaggan mellan kartor.
+5. Öppna **Edit marker…** för att ändra **Place type**. Med **From icon** känner Tome igen vanliga symboler för byar, städer, ruiner och grottor. Kryssa i **Show a generic place name on the map** för att visa till exempel **Unknown ruin**. Aktivera **Show marker to players** när platsen upptäckts. Avmarkera det generiska namnet när spelarna får veta vad platsen heter. Behörigheter för en befintlig länkad journal ändras via journalen.
 
 ### Delmål, fri väg och vad spelarna ser
 <!-- tome-manual routes|tutorial|gm|waypoint final destination draw route approx goal area slutmål delmål planera rutt -->
 
 1. Högerklicka på en nål och välj **Set final destination**. Använd **Add waypoint** på nålar ni ska passera. Delmålen läggs till före slutmålet.
 2. I fri färd kan GM justera nästa vägsträcka genom att dra den mot en waypoint. Högerklicka på kartan och välj **Draw route from flag…** för att rita en sträcka som följer kartans väg. Gruppen kan också gå fritt med flaggan. Linjen bakom flaggan visar var gruppen faktiskt har varit.
-3. Som GM väljer du om slutmålet ska vara dolt, visas exakt eller endast som område. För ett dolt exakt mål med ett synligt område, högerklicka på flaggan och välj **Draw approximate goal area…** och dra ut cirkeln. **Set and share exact goal** på nålen eller **Share exact goal** på flaggan visar det exakta målet. **Hide goal from players** döljer målet igen.
+3. **Set final destination** på nålen visar ett känt mål på kartan. **Set private final goal** i Travel Planner och **Hide goal from players** på flaggan håller målet dolt. För ett ungefärligt mål väljer du **Draw approximate goal area…** på flaggan och drar ut cirkeln. **Set and share exact goal** på nålen eller **Share exact goal** på flaggan visar den exakta positionen.
 4. I fri färd ser spelarna flaggan och den färdväg som redan har tagits samt det mål GM har delat. GM kan dessutom se sin planerade väg mot målet. När gruppen lämnar en waypoint tonas äldre sträckor ned, medan den aktuella sträckan syns tydligare.
 
 ```mermaid
@@ -396,8 +398,30 @@ Välj **Never ask about this again…** i granskningen. Skriv varför uttrycket 
 3. Kör importen och öppna resultatet. En betrodd spelare eller assisterande GM med Foundry-rätt att skapa Journals kan importera vissa dokument. Materialet startar med begränsad åtkomst och skyddade delar skickas via den avsedda GM-vägen. Om delningen väntar på GM kan den behöva slutföras från en aktiv GM-klient.
 4. **Clear History** tömmer importloggen och behåller de importerade journalerna. **Undo Last Import** gäller den senaste stödda Tome-importen. För att återställa hela världen använder du en vanlig Foundry-backup.
 
+### Kopiera en värld vid uppgradering av Foundry
+<!-- tome-manual foundry-world-copy|tutorial|gm|backup upgrade uppgradering v13 v14 13.351 14.371 server full restore återställning privata anteckningar private notes Realm Guard -->
+
+1. Stäng källservern så att databasen och mediefilerna ligger still. Använd ett separat, nytt mål för testet och behåll originalet som återställningspunkt.
+2. Kör `node scripts/copy-foundry-world.mjs "Källans användardata" "Ny mapp för målets användardata" världens-id` från Tome-mappen. Verktyget kopierar hela `Data` med världar, system, moduler och lokala medier. Det kontrollerar filerna med SHA-256 före och efter kopieringen. Målets överordnade mapp måste redan finnas.
+3. Om Realm Guards privata Notes-prototyp används, lägg till `Config/realm-guard-private-notes/världens-id.json` sist i kommandot. Gör kopieringen med serveradministratörens filåtkomst och förvara kopian privat. Återställ även stödet för Notes på målservern. Lägg till andra privata serverfiler uttryckligen vid behov. Konfigurera serverinställningar, licens och eventuella externa mediekällor separat.
+4. Peka v14.371 mot kopian och starta världen från Foundrys Setup så att Foundry kan migrera den. Kontrollera konton och behörigheter, kartor, rollpersoner och tokens, chatthistorik, medier och privata anteckningar som både GM och spelare. Vem som får läsa Notes avgörs av Realm Guard på målservern. Använd v13.351-originalet om du behöver gå tillbaka. [Foundrys guide till att flytta användardata](https://foundryvtt.com/article/user-data-backup/)
+
+**Ladda ner världskopian från Tome.** Serveradministratören förbereder en ZIP med Foundry stoppat. Windows använder `tar.exe` och Linux/macOS använder `zip`.
+
+```text
+node scripts/copy-foundry-world.mjs --zip "Källans användardata" "Privat sökväg/värld.zip" världens-id
+node scripts/serve-foundry-world-backup.mjs "Foundrys appmapp" "Källans användardata" världens-id "Privat sökväg/värld.zip"
+```
+
+1. Lägg till den privata Notes-filen i första kommandot om den används. ZIP-filen innehåller den angivna världen, installerade moduler och system, lokala medier i gemensamma mappar och de privata serverfiler som angetts. Media under andra världars mappar eller på externa tjänster måste tas om hand separat. Spara ZIP-filen i en katalog som webbservern inte delar ut.
+2. Starta den vanliga huvudlösa servern med det andra kommandot. Använd versionsparet 13.351 eller 14.371. Ordinarie Foundry-startflaggor kan anges efter `--`. Om servern redan har en egen startfil, till exempel för Realm Guards privata Notes, kan den anropa `installWorldBackupDownload(express, {appRoot, dataRoot, worldId, archivePath, assistantIds})` från `scripts/foundry-world-backup-server.mjs` innan servern börjar lyssna.
+3. Logga in som full GM och välj **Import & Export → Export → Full world backup (ZIP) → Download full world ZIP**. För att ge en särskild Assistant GM åtkomst, ange kontots Foundry-användar-ID efter ZIP-filen i det andra kommandot eller via `assistantIds` i serverns startfil. Nedladdningen använder den vanliga Foundry-inloggningen.
+4. På målservern, packa upp ZIP-filen i en ny användardatamapp och starta kopian från Foundrys **Setup**. Konfigurera vid behov serverinställningar, extern lagring och Notes-stöd separat.
+
 ### Flytta till en annan värld
 <!-- tome-manual migration|tutorial|gm|migration export backup move campaign zip world world transfer migrera exportera -->
+
+**Move campaign** överför valt kampanjmaterial. Realm Guards privata Notes-lagring ingår i serverkopian när den anges i kommandot. Äldre kampanj-ZIP:ar kan innehålla anteckningar på karaktärsdokument som Notes-prototypen stoppar vid import. Behåll originalet om ett sådant dokument behöver granskas.
 
 1. Exportera ett kampanjpaket från källvärlden. Säkerhetskopiera båda världarna.
 2. Öppna paketet i destinationsvärlden. Granska dokumenttyper, spelarkonton, ägarskap, mappar, medier och länkar innan du godkänner kopiorna. Kontrollera rapporten för sådant som inte gick att mappa.

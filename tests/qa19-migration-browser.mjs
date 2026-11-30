@@ -11,19 +11,41 @@ Handlebars.registerHelper('atImageSrc', value=>value);
 const root=path.resolve(import.meta.dirname,'..'),output=path.join(root,'..','qa19-migration-checks');fs.mkdirSync(output,{recursive:true});
 const render=Handlebars.compile(fs.readFileSync(path.join(root,'templates/migration.hbs'),'utf8'));
 const renderTome=Handlebars.compile(fs.readFileSync(path.join(root,'templates/tome.hbs'),'utf8'));
-const gearAction=fs.readFileSync(path.join(root,'scripts/adventurers-tome.js'),'utf8').split('\n').find(line=>line.trim().startsWith('openMigration: function')).trim().replace(/^openMigration: /,'').replace(/,$/,'');
+const tomeSource=fs.readFileSync(path.join(root,'scripts/adventurers-tome.js'),'utf8');
+const gearAction=tomeSource.match(/^  static (async )_onOpenMigration(\([\s\S]+?^  \})/m).slice(1).join('function ');
 const server=http.createServer(async(req,res)=>{
+  if(req.url==='/manual-gear'){
+    const manual={labels:{title:'Manual'},sections:[]};
+    res.setHeader('Content-Type','text/html');
+    res.end(`<div class="adventurers-tome-app" data-at-transparency="75" style="width:100%;height:640px">${renderTome({isGM:true,isManual:true,manual,settings:{nav:{}}})}</div>`);
+    return;
+  }
   if(req.url.startsWith('/gear')){res.setHeader('Content-Type','text/html');res.end(`<div id="adventurers-tome-app">${renderTome({isGM:req.url.includes('gm=1'),settings:{nav:{}}})}</div>`);return;}
   if(req.url==='/'){res.setHeader('Content-Type','text/html');res.end('<html><body></body></html>');return;}
   if(req.url==='/render') {let text='';for await(const chunk of req)text+=chunk;res.setHeader('Content-Type','text/html');res.end(render(JSON.parse(text)));return;}
   if(req.url==='/worlds/w/map.png'){res.setHeader('Content-Type','image/png');res.end(Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=','base64'));return;}
   const file=path.resolve(root,'.'+decodeURIComponent(req.url.split('?')[0]));if(!file.startsWith(root+path.sep)||!fs.existsSync(file)){res.writeHead(404);res.end();return;}
-  res.setHeader('Content-Type',file.endsWith('.js')?'text/javascript':'text/css');res.end(fs.readFileSync(file));
+  res.setHeader('Content-Type',/\.m?js$/.test(file)?'text/javascript':'text/css');res.end(fs.readFileSync(file));
 });
 await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
 let browser;
 try {
   browser=await chromium.launch({headless:true,...(process.env.TOME_BROWSER?{channel:process.env.TOME_BROWSER}:{})});
+  const manualPage=await browser.newPage({viewport:{width:1302,height:720}});
+  await manualPage.goto(`http://127.0.0.1:${server.address().port}/manual-gear`);
+  await manualPage.addStyleTag({path:path.join(root,'styles/adventurers-tome.css')});
+  const manualMenu=manualPage.locator('.at-tools-menu');
+  for(const transparency of [0,25,50,75,90]){
+    await manualPage.locator('.adventurers-tome-app').evaluate((node,value)=>node.dataset.atTransparency=String(value),transparency);
+    await manualMenu.locator('summary').click();
+    const uncovered=await manualMenu.locator('button').evaluateAll(buttons=>buttons.map(button=>{
+      const rect=button.getBoundingClientRect();
+      return button.contains(document.elementFromPoint(rect.x+rect.width/2,rect.y+rect.height/2));
+    }));
+    assert.deepEqual(uncovered,[true,true,true,true],`Manual settings menu at ${transparency}% transparency`);
+    await manualMenu.locator('summary').click();
+  }
+  await manualPage.close();
   const page=await browser.newPage({viewport:{width:1100,height:1000}}),errors=[];page.on('pageerror',error=>errors.push(error.message));
   await page.goto(`http://127.0.0.1:${server.address().port}`);
   await page.evaluate(async()=>{
@@ -40,12 +62,14 @@ try {
     function expand(value){if(Array.isArray(value))return value.map(expand);if(!value||typeof value!=='object')return value;const out={};for(const [key,child] of Object.entries(value)){const parts=key.split('.');let node=out;for(const part of parts.slice(0,-1)){if(part in node&&typeof node[part]!=='object')throw Error(`Cannot use 'in' operator to search for '${parts.at(-1)}' in ${node[part]}`);node=node[part]??={};}node[parts.at(-1)]=expand(child);}return out;}
     globalThis.getDocumentClass=type=>({create:async(data,options={})=>{if(globalThis.failActorOnce&&type==='Actor'){globalThis.failActorOnce=false;throw Error('Simulated server rejection');}data=expand(data);writes++;createdCopies.push(structuredClone(data));const doc={uuid:options.pack?`Compendium.${options.pack}.${type}.${data._id}`:`${type}.${data._id}`,flags:data.flags,type:data.type,toObject:()=>structuredClone(data)};const key={Actor:'actors',Item:'items',JournalEntry:'journal',Scene:'scenes',Folder:'folders'}[type];if(options.pack){const pack=game.packs.get(options.pack);if(type==='Folder')pack.folders.contents.push(doc);else pack.contents.push(doc);}else if(key)game[key].contents.push(doc);return doc;}});
     foundry.documents={collections:{CompendiumCollection:{createCompendium:async metadata=>{const key=`world.${metadata.name}`;const pack={collection:key,documentName:metadata.type,metadata,contents:[],folders:{contents:[]},configure:async config=>{pack.config=config;},getDocuments:async()=>pack.contents};game.packs.set(key,pack);return pack;}}}};
-    const doc=(type,id,data)=>({uuid:`${type}.${id}`,toObject:()=>structuredClone({_id:id,name:id,...data})});
+    const doc=(type,id,data)=>({uuid:`${type}.${id}`,getFlag:(scope,key)=>data.flags?.[scope]?.[key],toObject:()=>structuredClone({_id:id,name:id,...data})});
     globalThis.packReads=0;globalThis.writes=0;
     globalThis.scene=doc('Scene','Map',{background:{src:'worlds/w/map.png'},tokens:[{_id:'t',actorId:'npc'}]});
     const privateDoc=doc('JournalEntry','Never expose this',{flags:{'adventurers-tome':{chronicleV1:{kind:'private'},chronicleEntries:{text:'PRIVATE NOTE'}}}});
     const api={};globalThis.game={user:{isGM:true},world:{id:'w',title:'Migration QA'},system:{id:'source',version:'1'},version:'13.351',modules:new Map([['adventurers-tome',{version:'1.9.0-qa.3',api}]]),actors:{contents:[doc('Actor','npc',{system:{hp:12}})]},items:{contents:[]},journal:{contents:[privateDoc]},scenes:{contents:[scene]},playlists:{contents:[]},tables:{contents:[]},folders:{contents:[]},packs:new Map([['world.small',{collection:'world.small',documentName:'JournalEntry',metadata:{label:'Small test pack',type:'JournalEntry',packageType:'world'},getDocuments:async()=>{packReads++;return [];}}]])};
+    globalThis.ATTestAI={assertEnabled(){},modules:game.modules,flags:doc=>doc,get settings(){return game.settings;}};
     for(const file of ['migration-private-data','migration-core','migration-adapters','migration-taf-realm-guard','migration-import','migration-ui'])await import(`/scripts/${file}.js`);if(!globalThis.AdventurersTomeTransferContent)throw Error('Cached QA.3 manifest did not load the transfer dependency');for(const f of hooks.ready)f();for(const f of hooks.adventurersTomeCoreApiReady||[])f();if(!api.transfer||!api.migration)throw Error('Transfer API failed to attach in a cached manifest world');
+    await import('/scripts/private-vault-media-transfer.mjs'); api.privateVaultMedia={categories:()=>[]}; const vaultSettings=new Map(); api.securePrivateVault={get:key=>vaultSettings.get(key),set:async(key,value)=>vaultSettings.set(key,value)};
     if(packReads!==0)throw Error('Pack read during startup');globalThis.migrationApp=await api.migration.open();
   });
   await page.addStyleTag({path:path.join(root,'styles/migration.css')});
@@ -116,7 +140,7 @@ try {
     const core=game.modules.get('adventurers-tome').api,gm={id:'targetGM',name:'Target GM',isGM:true},player={id:'targetPlayer',name:'Target Player',isGM:false};
     for(const user of [gm,player]){user.flags={};user.getFlag=(_scope,key)=>user.flags[key];user.setFlag=async(_scope,key,value)=>user.flags[key]=structuredClone(value);}
     game.messages={contents:[]};globalThis.ChatMessage={create:async data=>{const message={...data,author:gm,getFlag:(_scope,key)=>data.flags['adventurers-tome'][key],update:async changes=>Object.assign(data,changes)};game.messages.contents.push(message);return message;}};game.user=gm;game.users={contents:[gm,player],get:id=>[gm,player].find(user=>user.id===id)};
-    const values={gmPrivateVault:'{}',campaignTitle:'Target',playerChronicleV1:{version:1,books:{},inbox:{}}};
+    const values={gmPrivateVault:'{}',gmContextualPrivateVaultV2:'{}',campaignTitle:'Target',playerChronicleV1:{version:1,books:{},inbox:{}}};
     game.settings={settings:new Map(Object.keys(values).map(key=>[`adventurers-tome.${key}`,{}])),get:(_scope,key)=>values[key],set:async(_scope,key,value)=>values[key]=structuredClone(value),register:(_scope,key,config)=>{game.settings.settings.set(`adventurers-tome.${key}`,config);values[key]=config.default;}};
     for(const f of migrationHooks.init)f();
     globalThis.fromUuid=async uuid=>game.journal.contents.find(doc=>doc.uuid===uuid);core.canView=(doc,user)=>user.isGM||doc.ownership?.[user.id]>=2;
@@ -140,7 +164,7 @@ try {
   await page.screenshot({path:path.join(output,'unified-gm-export.png'),fullPage:true});
   await page.evaluate(async action=>{const root=document.createElement('div');root.innerHTML=await(await fetch('/gear?gm=1')).text();document.body.prepend(root);globalThis.MODULE_ID='adventurers-tome';const callback=new Function(`return (${action})`)();root.onclick=event=>{const button=event.target.closest('[data-action="openMigration"]');if(button)callback(event,button);};},gearAction);
   await page.addStyleTag({path:path.join(root,'styles/adventurers-tome.css')});
-  await page.locator('.at-tools-menu > summary').click();assert.equal(await page.getByRole('button',{name:'Export GM Notes & Vault',exact:true}).count(),1);await page.getByRole('button',{name:'Export GM Notes & Vault',exact:true}).click();assert.equal(await page.locator('[name="transferExportKind"]').inputValue(),'gm-private');assert.equal(await page.locator('.at-tools-menu').evaluate(node=>node.open),false);
+  await page.locator('.at-tools-menu > summary').click();assert.equal(await page.getByRole('button',{name:'Export GM Notes & Vault',exact:true}).count(),1);await page.getByRole('button',{name:'Export GM Notes & Vault',exact:true}).click();await page.waitForFunction(()=>document.querySelector('[name="transferExportKind"]')?.value==='gm-private');assert.equal(await page.locator('.at-tools-menu').evaluate(node=>node.open),false);
   await page.getByRole('button',{name:'Preview Export',exact:true}).click();await page.getByRole('button',{name:'Download Export JSON'}).waitFor();const gmDownload=page.waitForEvent('download');await page.getByRole('button',{name:'Download Export JSON'}).click();const gmJson=await gmDownload,gmPath=path.join(output,'gm-notes-vault.json');await gmJson.saveAs(gmPath);const gmBackup=JSON.parse(fs.readFileSync(gmPath,'utf8'));assert.equal(gmBackup.format,'tome-gm-private-transfer');assert.equal(Object.keys(gmBackup.privateData.gmBooks).length,0);assert.equal(gmBackup.privateData.settings.campaignTitle,undefined);
   await page.getByRole('button',{name:'Import',exact:true}).click();await page.locator('[data-migration-panel="import"]').waitFor({state:'visible'});await page.locator('[name="migrationPackage"]').setInputFiles(gmPath);await page.getByRole('button',{name:'Preview Import',exact:true}).click();await page.getByRole('button',{name:'Restore GM Notes & Vault',exact:true}).waitFor();await page.getByRole('button',{name:'Restore GM Notes & Vault',exact:true}).click();await page.getByText('Your private GM data is restored.',{exact:true}).waitFor();
   await page.locator('.at-tools-menu > summary').click();assert.equal(await page.locator('.at-tools-menu-items').evaluate(node=>{const box=node.getBoundingClientRect();return node.contains(document.elementFromPoint(box.x+box.width/2,box.y+box.height/2));}),true);await page.screenshot({path:path.join(output,'gear-gm-notes-vault.png'),fullPage:true});await page.locator('#adventurers-tome-app').evaluate(node=>node.parentElement.remove());

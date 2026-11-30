@@ -1,4 +1,4 @@
-import {archiveRouteKey, changeTravelPlan, newTravelPlan, pinKey, publicTravelPlan, removeTravelRecords, trailMarkKey} from './travel-plan.mjs';
+import {archiveRouteKey, changeTravelPlan, newTravelPlan, pinKey, publicFreeTravelGoal, publicTravelPlan, removeTravelRecords, trailMarkKey} from './travel-plan.mjs';
 import {compactPath,pathLength,segmentLength,sliceTravelPath} from './travel-geometry.mjs';
 
 const ID = 'adventurers-tome';
@@ -75,12 +75,19 @@ function pinPosition(pin) {
 }
 
 const groupPosition=group=>group?.cursor||pinPosition(group?.stops.at(-1));
-const projectionOptions={resolvePosition:pinPosition,canShareScene};
+function canShareGoal(pin) {
+  if (canSharePin(pin)) return true;
+  const {scene,note}=api().partyTravel.resolve(pin)||{};
+  const players=game.users.contents.filter(user=>!user.isGM);
+  return Boolean(scene&&canShareScene(scene.id)&&api().partyTravel.visibleMarkerName?.(note,players));
+}
+const projectionOptions={resolvePosition:pinPosition,canShareScene,canShareGoal};
 
 function initialize() {
   const shared = api().partyTravel.state();
   const plan=newTravelPlan(randomId(),{...shared,stops:shared.stops.filter(Boolean)},groupActors().map(actor=>actor.id));
   if (shared.basicFlag) plan.groups[0].cursor=shared.basicFlag;
+  if (shared.basicMapFlags) plan.groups[0].mapFlags=shared.basicMapFlags;
   if (shared.basicTrail?.length) plan.groups[0].trail=shared.basicTrail;
   if (shared.basicWaypointReached) plan.groups[0].reachedWaypoint=true;
   return {...plan,mode:'free',events:{}};
@@ -107,6 +114,7 @@ async function commit(command, original, expectedShared) {
       else if (segment.completed) saved.set(segment.id,{...originalSegment,completed:true});
     }
     group.cursor=shared.basicFlag;
+    if (shared.basicMapFlags) group.mapFlags=shared.basicMapFlags;
     group.trail=[...saved.values()];
     group.reachedWaypoint=shared.basicWaypointReached;
     group.leg=null;
@@ -114,6 +122,13 @@ async function commit(command, original, expectedShared) {
   next.dragVersion=randomId();
   for (const group of next.groups) {
     const previous=persisted?.groups?.find(row=>row.id===group.id);
+    if (previous && ['position','arrive','freeTravel','travel'].includes(command.type)) {
+      const from=groupPosition(previous), to=groupPosition(group);
+      if (from&&to&&from.sceneId!==to.sceneId) {
+        const point=persisted.mode==='free'?from:{...from,anchor:previous.stops.at(-1)};
+        group.mapFlags={...group.mapFlags,[from.sceneId]:point};
+      }
+    }
     group.moveVersion=previous&&JSON.stringify(previous)===JSON.stringify(group)?(previous.moveVersion??persisted.dragVersion??''):randomId();
   }
   const projection = publicTravelPlan(next, canSharePin, id=>allPlayersCanRead(session(id)),projectionOptions);
@@ -131,6 +146,7 @@ async function commit(command, original, expectedShared) {
       await game.settings.set(ID, SHARED, {...shared, stops, waypoints:[], previousArrival:null, destination:next.enabled ? projection.routes[0]?.final || null : null,
         plannerOwner:next.enabled ? owner : null, routes:next.enabled ? projection.routes : [], sessionLog, travelHistory,
         basicFlag:next.enabled?null:projection.routes[0]?.flag||null,basicTrail:next.enabled?[]:projection.routes[0]?.trail||[],
+        basicMapFlags:next.enabled?null:projection.routes[0]?.mapFlags||null,
         basicWaypointReached:!next.enabled&&Boolean(next.groups[0].reachedWaypoint),
         currentJourney:projection.currentJourney});
     }
@@ -507,10 +523,12 @@ function flagSceneAction(position) {
 }
 
 function flagActions(groupId) {
+  const editSize=api().partyTravel.editFlagSize;
+  const sizeAction=game.user.isGM&&editSize?{label:'Party flag size…',run:editSize}:null;
   if (groupId==='basic-party' && game.user.isGM) {
     const undo=api().partyTravel.basicUndoAction?.(canvas.scene?.id);
     return [flagSceneAction(api().partyTravel.basicFlagHandle()?.flag),
-      {label:'Who can move this flag?',run:chooseBasicDriver},undo,routeRecordsAction(canvas.scene?.id),
+      {label:'Who can move this flag?',run:chooseBasicDriver},sizeAction,undo,routeRecordsAction(canvas.scene?.id),
       {label:'Open Travel Planner…',run:()=>openPlanner()}].filter(Boolean);
   }
   const plan=readPlan(),group=plan?.groups?.find(row=>row.id===groupId);
@@ -519,6 +537,7 @@ function flagActions(groupId) {
   const actions=[{label:'Who can move this flag?',run:()=>chooseDriver(group,original)},
     {label:'Draw approximate goal area…',run:()=>api().travelMapEditor.armGoalArea(groupId,plan.dragVersion||'')},
     {label:'Hide goal from players',run:()=>commit({type:'goalVisibility',groupId,visibility:'hidden'},original)}];
+  if (sizeAction) actions.push(sizeAction);
   if (group.queue.at(-1)?.final) actions.push({label:'Share exact goal',run:()=>commit({type:'goalVisibility',groupId,visibility:'exact'},original)});
   if (group.memberIds.length>=2) actions.push({label:'Split party…',run:()=>splitGroup(group,original)});
   for (const other of plan.groups.filter(other=>canRejoin(group,other))) {
@@ -659,7 +678,7 @@ function mapActions(pin) {
     if (type==='arrive' || type==='position') await presentArrival(group.id);
   }});
   if (plan.mode==='free') return [
-    command('position','Set party position'),command('append','Add waypoint'),command('destination','Set final destination','hidden'),
+    command('position','Set party position'),command('append','Add waypoint'),command('destination','Set final destination','auto'),
     command('destination','Set and share exact goal','exact'),{label:'Add / edit marker event…',run:()=>editEvent(null,pin,-1,original,true)}
   ];
   const actions = [command('destination','Set final destination'),command('append','Add waypoint'),command('event','Add / Edit Event…'),
@@ -676,8 +695,16 @@ async function handleBasic(result) {
   const pin = result.sceneId ? {sceneId:result.sceneId,noteId:result.noteId} : undefined;
   const type = result.undo ? 'undo' : result.setDestination ? 'destination' : result.addWaypoint ? 'append' : result.arrive ? 'arrive' :
     result.cancelDestination ? 'clearDestination' : 'position';
-  await commit({type,groupId:group.id,pin},original);
+  await commit({type,groupId:group.id,pin,visibility:type==='destination'&&plan.mode==='free'?'auto':undefined},original);
   if (type==='arrive' || type==='position') await presentArrival(group.id);
+}
+
+function publicLocationTarget(plan,group) {
+  if (plan.mode==='free') {
+    return publicFreeTravelGoal(plan,group,canShareGoal)?.named||null;
+  }
+  const next=plan.visibility==='public'&&group.queue.find(stop=>!stop.event?.hidePin);
+  return next&&canSharePin(next.pin)?next.pin:null;
 }
 
 function routes() {
@@ -686,7 +713,8 @@ function routes() {
     const plan = readPlan();
     return [...plan.groups.map(group=>({id:group.id,label:group.label,mode:plan.mode,stops:group.stops,ahead:group.queue.filter(stop=>plan.mode!=='free'||!stop.final).map(stop=>stop.pin),
       final:group.queue.at(-1)?.final ? group.queue.at(-1).pin : null,leg:plan.mode==='free'?(group.leg?.target===pinKey(group.queue[0]?.pin)?group.leg:null):mapLeg(group),cursor:group.cursor,
-      flag:plan.mode==='free'?groupPosition(group):null,goalArea:group.goalArea,trail:group.trail,breaks:group.breaks,moving:!group.pending})),
+      flag:plan.mode==='free'?groupPosition(group):null,goalArea:group.goalArea,trail:group.trail,breaks:group.breaks,moving:!group.pending,
+      mapFlags:group.mapFlags})),
       ...(plan.pastRoutes || []).map(route=>({...route,ahead:[],completed:true})),...past];
   }
   const shared = readShared();
@@ -944,6 +972,17 @@ function attachTravelPlanner() {
     if (travel) void openHistory(undefined,{sessionId:travel.dataset.travelHistory,personal:travel.hasAttribute('data-travel-personal')}).catch(error=>ui.notifications.warn(error.message));
   });
   game.socket?.on?.('userQuery',rememberFlagMover);
+  Hooks.on?.('updateNote',note=>{
+    if (!game.user.isGM || !active()) return;
+    const plan=readPlan();
+    if (plan.mode!=='free' || !plan.groups.some(group=>pinKey(group.queue.at(-1)?.pin)===pinKey({sceneId:note.parent?.id,noteId:note.id}))) return;
+    setTimeout(()=>{
+      if (!active() || saving) return;
+      const plan=readPlan(), shared=readShared();
+      if (!plan.groups.some(group=>pinKey(publicLocationTarget(plan,group))!==pinKey(shared.routes?.find(route=>route.id===group.id)?.final))) return;
+      void tome.travelPlanner.sync().catch(error=>ui.notifications.warn(error.message));
+    },0);
+  });
   // Foundry may already have drawn the scene while Tome was loading its GM data.
   tome.partyTravel.refresh();
   if (game.user.isGM && active() && !game.settings.get(ID,PRIVATE)?.mode) {

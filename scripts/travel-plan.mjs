@@ -31,6 +31,7 @@ export function changeTravelPlan(plan, command) {
     if (command.type === 'finish' && plan.groups.some(group=>(plan.mode==='free'?group.queue.some(stop=>stop.final):group.queue.length) || group.pending)) throw Error('Resolve the remaining travel before finishing the journey.');
     const current = plan.groups[0].stops.at(-1);
     const next = newTravelPlan(command.id,{stops:current?[current]:[],destination:null},command.memberIds);
+    if (plan.groups[0].mapFlags) next.groups[0].mapFlags=plan.groups[0].mapFlags;
     if (command.type==='finish') {
       next.groups[0].cursor=plan.groups[0].cursor||null;
       next.groups[0].driverId=plan.groups[0].driverId||null;
@@ -290,27 +291,37 @@ export function changeTravelPlan(plan, command) {
   return next;
 }
 
-export function publicTravelPlan(plan, canSharePin, canShareSession, {resolvePosition=()=>null,canShareScene=()=>false}={}) {
+export function publicFreeTravelGoal(plan, group, canShareGoal) {
+  const finish=group.queue.at(-1);
+  const visibility=group.goalVisibility||(plan.visibility==='public'?'auto':'hidden');
+  if (!plan.enabled || !finish?.final || !['auto','exact'].includes(visibility)) return null;
+  const named=canShareGoal(finish.pin)?{sceneId:finish.pin.sceneId,noteId:finish.pin.noteId}:null;
+  return {named,pointPin:visibility==='exact'||named?finish.pin:null};
+}
+
+export function publicTravelPlan(plan, canSharePin, canShareSession, {resolvePosition=()=>null,canShareScene=()=>false,canShareGoal=canSharePin}={}) {
   const pin = value => value && canSharePin(value) ? {sceneId:value.sceneId,noteId:value.noteId} : null;
   const free=plan.mode==='free';
   const trail = group => (group.trail||[]).filter(row=>group.mode==='free'||free?canShareScene(row.sceneId):pin(row.from)&&(!row.to||pin(row.to)))
     .map(row=>({...row,from:pin(row.from),to:pin(row.to),sessionId:row.sessionId&&canShareSession(row.sessionId)?row.sessionId:''}));
   const routes = plan.groups.map(group => {
     const current=group.cursor||resolvePosition(group.stops.at(-1));
-    const finish=group.queue.at(-1);
-    const visibility=group.goalVisibility||(plan.visibility==='public'?'exact':'hidden');
-    const knownGoal=plan.enabled&&visibility==='exact'&&finish?.final;
-    const goalPoint=knownGoal&&(group.goalVisibility==='exact'||pin(finish.pin))?resolvePosition(finish.pin):null;
+    const goal=free?publicFreeTravelGoal(plan,group,canShareGoal):null;
+    const goalPoint=goal?.pointPin?resolvePosition(goal.pointPin):null;
+    const mapFlags=Object.fromEntries(Object.entries(group.mapFlags||{}).filter(([,point])=>
+      canShareScene(point.sceneId)&&(!point.anchor||pin(point.anchor)))
+      .map(([sceneId,{x,y}])=>[sceneId,{sceneId,x,y}]));
+    const retained=Object.keys(mapFlags).length?{mapFlags}:{};
     if (free) return {id:group.id,label:group.label,stops:group.stops.map(pin),ahead:[],mode:'free',
-      final:knownGoal ? pin(finish.pin) : null,goalPoint:goalPoint&&canShareScene(goalPoint.sceneId)?goalPoint:null,
-      goalArea:plan.enabled&&visibility==='area'&&canShareScene(group.goalArea?.sceneId)?group.goalArea:null,
+      final:goal?.named||null,goalPoint:goalPoint&&canShareScene(goalPoint.sceneId)?goalPoint:null,
+      goalArea:plan.enabled&&group.goalVisibility==='area'&&canShareScene(group.goalArea?.sceneId)?group.goalArea:null,
       flag:current&&canShareScene(current.sceneId)?current:null,driverId:group.driverId||null,dragVersion:group.moveVersion??plan.dragVersion??'',
-      trail:trail(group),breaks:group.breaks||[]};
+      trail:trail(group),breaks:group.breaks||[],...retained};
     return {id:group.id,label:group.label,stops:group.stops.map(pin),
     ahead:plan.enabled && plan.visibility === 'public' ? group.queue.filter(stop=>!stop.event?.hidePin).map(stop => pin(stop.pin)) : [],
     final:plan.enabled && plan.visibility === 'public' && group.queue.at(-1)?.final && !group.queue.at(-1)?.event?.hidePin ? pin(group.queue.at(-1).pin) : null,
     leg:plan.enabled&&plan.visibility==='public'&&!group.queue[0]?.event?.hidePin&&group.leg?.target===pinKey(group.queue[0]?.pin)&&pin(group.stops.at(-1))&&pin(group.queue[0]?.pin) ? group.leg : null,
-      cursor:group.cursor&&pin(group.stops.at(-1)) ? group.cursor : null,trail:trail(group),breaks:group.breaks||[],moving:!group.pending};
+      cursor:group.cursor&&pin(group.stops.at(-1)) ? group.cursor : null,trail:trail(group),breaks:group.breaks||[],moving:!group.pending,...retained};
   });
   for (const route of plan.pastRoutes ?? []) routes.push({id:route.id,label:route.label,mode:route.mode,stops:route.stops.map(pin),trail:trail(route),breaks:route.breaks||[],ahead:[],completed:true});
   const sharedTravel=new Set(routes.flatMap(route=>(route.trail||[]).map(row=>row.id)));

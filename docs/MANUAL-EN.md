@@ -192,7 +192,7 @@ Turn off **Show dice on the map** to follow each die in chat with the map animat
 
 1. Select only the desired text in a supported Tome view or Foundry document. Tome can be closed.
 2. Choose **Send to Chat**. For a source-linked excerpt, choose **Public Chat** in the menu. Use **Whisper…** to select recipients and confirm with **Whisper**.
-3. To share an entry, use **Send to Chat**, the share icon on the Tome header, or the speech bubble on a supported Foundry sheet. A Tome snapshot contains player-facing fields. A source link requires access to its document and page.
+3. To share an entry, use **Send to Chat**, the share icon on the Tome header, or the speech bubble on a supported Foundry sheet. A Tome snapshot contains player-facing fields. A source link requires access to its document and page. In chat, **Open … in Tome** goes straight to the shared entry. Links shared from a character sheet open the sheet or item in Foundry.
 4. In supported views you can also share a selected image or table. If public sharing is unavailable, verify recipient access to the source.
 
 ### Show token portraits and choose a speaker
@@ -272,16 +272,18 @@ Right-click an empty part of the map and choose **Open character sheet** for you
 ### Start a journey and assign the flag
 <!-- tome-manual party-flag|guide|gm|party flag party location driver move set party position gruppflagga -->
 
-1. Right-click a pin and choose **Set party position**, or choose a location pin from **Home → Current Location → Change party location…**. Both move the same party flag. **Home → Party Location** opens the map at the flag.
-2. Right-click the flag and choose **Who can move this flag?**. Pick a player and **Save**. Use **GM only** to take back control.
+1. Right-click a pin and choose **Set party position**, or choose a location pin from **Home → Current Location → Change party location…**. Both move the same party flag. **Home → Party Location** shows the place at the flag or **On the road**. Click it to open the map at the flag.
+2. Right-click the flag and choose **Who can move this flag?**. Pick a player and **Save**. Use **GM only** to take back control. As GM, choose **Party flag size…** to resize the flag for everyone in the world.
 3. Use **Open Travel Planner…** for waypoints and events. Enable the planner and choose **Session log** if the journey belongs to a session.
+4. Right-click the map and choose **Add to map → Primary world map…**. Select the world map and give players access to the scene. **Party Location** keeps showing the flag on that map while the party visits other scenes. Choose **Automatic** to have Home follow the current flag between maps.
+5. Open **Edit marker…** to change **Place type**. **From icon** recognizes common village, town, ruin and cave icons. Select **Show a generic place name on the map** to show a label such as **Unknown ruin**. Enable **Show marker to players** when the party discovers the place. Clear the generic-name option when they learn its name. Manage permissions for an existing linked journal in the journal.
 
 ### Set waypoints, draw the route and share the goal
 <!-- tome-manual routes|tutorial|gm|waypoint final destination draw route approx goal area slutmål delmål planera rutt -->
 
 1. Set a pin as **Set final destination**, then add intermediate stops with **Add waypoint**. The final destination stays in place.
 2. Choose **Draw route from flag…** from the map menu to follow paths on the image or adjust the next segment. Move the party flag to record where the party actually travelled.
-3. To give an approximate goal use **Draw approximate goal area…** from the flag and draw a circle. **Share exact goal** and **Hide goal from players** choose what the party sees.
+3. **Set final destination** on a pin shows a known goal on the map. **Set private final goal** in Travel Planner and **Hide goal from players** on the flag keep a goal private. Use **Draw approximate goal area…** on the flag to draw a circle. **Set and share exact goal** on a pin or **Share exact goal** on the flag shares the precise position.
 4. Players see their flag, travelled route and shared goal. The GM can see their planned path. Completed sections become subdued when the party moves past them.
 
 ### Marker events, split parties and travel history
@@ -354,8 +356,30 @@ Open **Sessions → Language Lab** to inspect language analysis. Test a Swedish 
 2. Review names, status, audience and source matches. Apply when the proposed changes are correct.
 3. Use **Import history** to review the result. **Clear History** removes the audit list and keeps the imported Journals. **Undo Last Import** acts on the latest supported Tome import.
 
+### Copy a world when upgrading Foundry
+<!-- tome-manual foundry-world-copy|tutorial|gm|backup upgrade uppgradering v13 v14 13.351 14.371 server full restore återställning privata anteckningar private notes Realm Guard -->
+
+1. Stop the source server so its database and media files stay consistent. Use a separate, new destination for testing and keep the original as your rollback point.
+2. From the Tome folder, run `node scripts/copy-foundry-world.mjs "Source user data" "New destination user data folder" world-id`. The tool copies the full `Data` directory, including worlds, systems, modules and local media. It verifies files with SHA-256 before and after copying. The destination's parent folder must already exist.
+3. If Realm Guard's private Notes prototype is in use, add `Config/realm-guard-private-notes/world-id.json` at the end of the command. Use server administrator file access and keep the copy private. Restore Notes support on the destination server as well. Specify other private server files explicitly as needed. Configure server settings, licensing and any external media sources separately.
+4. Point v14.371 at the copy and launch the world from Foundry Setup to run the migration. Check accounts and permissions, scenes, characters and tokens, chat history, media and private notes as both GM and player. Realm Guard on the destination server controls Notes access. Use the original v13.351 world if you need to roll back. [Foundry's user data migration guide](https://foundryvtt.com/article/user-data-backup/)
+
+**Download the world copy from Tome.** The server administrator prepares a ZIP while Foundry is stopped. Windows uses `tar.exe` and Linux/macOS use `zip`.
+
+```text
+node scripts/copy-foundry-world.mjs --zip "Source user data" "Private path/world.zip" world-id
+node scripts/serve-foundry-world-backup.mjs "Foundry app directory" "Source user data" world-id "Private path/world.zip"
+```
+
+1. Add the private Notes file to the first command if it is in use. The ZIP includes the selected world, installed modules and systems, local media in shared folders and the selected private server files. Handle any assets in other worlds' folders or on external services separately. Store the ZIP in a directory the web server does not serve publicly.
+2. Start the headless server with the second command using Foundry 13.351 or 14.371. Add your regular Foundry startup flags after `--`. If you already use a custom launcher, for example for Realm Guard private Notes, it can call `installWorldBackupDownload(express, {appRoot, dataRoot, worldId, archivePath, assistantIds})` from `scripts/foundry-world-backup-server.mjs` before the server listens.
+3. Sign in as a full GM and choose **Import & Export → Export → Full world backup (ZIP) → Download full world ZIP**. To grant access to an Assistant GM, put their Foundry user ID after the ZIP path in the second command or in your launcher's `assistantIds` option. The download uses the regular Foundry login.
+4. On the destination server, extract the ZIP into a new user data directory and launch the copy from Foundry **Setup**. Configure server settings, external storage and Notes support separately as needed.
+
 ### Move to another world
 <!-- tome-manual migration|tutorial|gm|migration export backup move campaign zip world world transfer migrera exportera -->
+
+**Move campaign** transfers selected campaign content. The server copy includes Realm Guard's private Notes store when you specify it in the command. Older campaign ZIPs may contain notes on Actor documents that the Notes prototype blocks during import. Keep the original if an affected document needs review.
 
 1. Back up the Foundry world. Use **Import & Export → Move campaign** or the matching migration tool to export the supported campaign ZIP.
 2. Open the receiving world, load the ZIP and review mapped users, permissions, links and media. Resolve ambiguous account and content mappings before applying.

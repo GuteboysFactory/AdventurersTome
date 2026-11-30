@@ -10,6 +10,33 @@ const MODULE_ID = "adventurers-tome";
 const DEFAULT_BACKGROUND = `modules/adventurers-tome/assets/default-hero.webp`;
 const FALLBACK_ACTOR_IMAGE = "icons/svg/mystery-man.svg";
 const FALLBACK_GENERIC_IMAGE = "icons/svg/book.svg";
+
+function homePartyLocationSettings() {
+  const location = globalThis.ATTestAI.modules.get(MODULE_ID)?.api?.partyTravel?.location();
+  const legacyCurrentLocation = globalThis.ATTestAI.settings.get(MODULE_ID, "currentLocation");
+  const currentLocation = location?.configured ? location.status || "Unmarked" : legacyCurrentLocation || "Unmarked";
+  return {
+    legacyCurrentLocation,
+    currentLocation,
+    partyLocationStatus: location?.status || currentLocation,
+    partyLocationCanFocus: Boolean(location?.canFocus)
+  };
+}
+
+function refreshHomePartyLocation(root) {
+  if (!root?.querySelector("[data-party-home-status], [data-party-home-summary]")) return;
+  const location = homePartyLocationSettings();
+  const updateText = (selector, value) => {
+    for (const node of root.querySelectorAll(selector)) {
+      if (node.textContent !== value) node.textContent = value;
+    }
+  };
+  updateText("[data-party-home-status]", location.partyLocationStatus);
+  updateText("[data-party-home-summary]", location.currentLocation);
+  const button = root.querySelector("button[data-party-location]");
+  if (button) button.disabled = !location.partyLocationCanFocus;
+}
+
 // Session-local only: never replace an Actor's stored portrait after a failed request.
 const failedTomeImages = new Set();
 function tomeImageKey(path) {
@@ -4261,15 +4288,19 @@ function getImportHistoryView() {
     year: "numeric", month: "short", day: "numeric", hour: "2-digit", minute: "2-digit"
   });
   const undo = getLastImportUndo();
-  return getImportHistory().slice(0, 12).map((item) => ({
-    ...item,
-    worlds: Number(item.worlds || 0),
-    linksApplied: Number(item.linksApplied || 0),
-    when: formatter.format(new Date(item.timestamp || Date.now())),
-    modeLabel: IMPORT_MODES[item.mode] || item.mode || "Import",
-    canUndo: Boolean(undo?.transactionId && undo.transactionId === item.transactionId && !item.undoneAt),
-    undone: Boolean(item.undoneAt)
-  }));
+  return getImportHistory().filter((item) => item && typeof item === "object" && !Array.isArray(item))
+    .slice(0, 12).map((item) => {
+      const timestamp = ["string", "number"].includes(typeof item.timestamp) ? new Date(item.timestamp) : null;
+      return {
+        ...item,
+        worlds: Number(item.worlds || 0),
+        linksApplied: Number(item.linksApplied || 0),
+        when: timestamp && Number.isFinite(timestamp.getTime()) ? formatter.format(timestamp) : "Unknown date",
+        modeLabel: IMPORT_MODES[item.mode] || item.mode || "Import",
+        canUndo: Boolean(undo?.transactionId && undo.transactionId === item.transactionId && !item.undoneAt),
+        undone: Boolean(item.undoneAt)
+      };
+    });
 }
 
 async function addImportHistory(record) {
@@ -5216,7 +5247,7 @@ class AdventurersTomeApp extends HandlebarsApplicationMixin(ApplicationV2) {
       openImporter: this._onOpenImporter,
       openQuickNpc: this._onOpenQuickNpc,
       openExporter: this._onOpenExporter,
-      openMigration: function (_event, target) { const menu=target?.closest?.("details.at-tools-menu"); if(menu)menu.open=false; return globalThis.ATTestAI.modules.get(MODULE_ID)?.api?.transfer?.open({tab:target?.dataset?.transferTab||"import",kind:target?.dataset?.transferKind}) || globalThis.ATTestAI.modules.get(MODULE_ID)?.api?.migration?.open(); },
+      openMigration: AdventurersTomeApp._onOpenMigration,
       downloadExport: this._onDownloadExport,
       copyExport: this._onCopyExport,
       openNotebook: this._onOpenNotebook,
@@ -5625,9 +5656,6 @@ class AdventurersTomeApp extends HandlebarsApplicationMixin(ApplicationV2) {
     const homeLayout = getHomeLayout();
     const sectionBackgrounds = getSectionBackgrounds();
     const defaultLanding = configuredDefaultLanding();
-    const partyLocation = globalThis.ATTestAI.modules.get(MODULE_ID)?.api?.partyTravel?.location();
-    const legacyCurrentLocation = globalThis.ATTestAI.settings.get(MODULE_ID, "currentLocation");
-    const currentLocation = partyLocation?.configured ? partyLocation.description || partyLocation.name || 'Unmarked' : legacyCurrentLocation || 'Unmarked';
     const settings = {
       campaignTitle: globalThis.ATTestAI.settings.get(MODULE_ID, "campaignTitle"),
       campaignSubtitle: globalThis.ATTestAI.settings.get(MODULE_ID, "campaignSubtitle"),
@@ -5639,9 +5667,7 @@ class AdventurersTomeApp extends HandlebarsApplicationMixin(ApplicationV2) {
       themeId,
       themeClass: theme.className,
       themeOptions: Object.entries(THEME_DEFS).map(([id, meta]) => ({ id, ...meta, selected: id === themeId })),
-      legacyCurrentLocation,
-      currentLocation,
-      partyLocationCanFocus: Boolean(partyLocation?.canFocus),
+      ...homePartyLocationSettings(),
       sessionLabel: globalThis.ATTestAI.settings.get(MODULE_ID, "sessionLabel"),
       welcomeTitle: globalThis.ATTestAI.settings.get(MODULE_ID, "welcomeTitle"),
       welcomeText: globalThis.ATTestAI.settings.get(MODULE_ID, "welcomeText"),
@@ -6272,10 +6298,12 @@ class AdventurersTomeApp extends HandlebarsApplicationMixin(ApplicationV2) {
     if(checkView&&continuity.viewMarkup(main)!==this._renderedViewMarkup)return this.render(options);
     if(checkView&&this.activeTab==='world')globalThis.ATTestAI.modules.get(MODULE_ID)?.api?.worldSourceExplorer?.mount?.();
     continuity.patchRegions(this.element,main,()=>{this._applyMemorySearch?.();this._attachImageFallbacks();});
+    refreshHomePartyLocation(this.element);
   }
 
   async _onRender(context, options) {
     await super._onRender(context, options);
+    refreshHomePartyLocation(this.element);
     const questStatus = this.element.querySelector('[data-at-quest-status]');
     if (questStatus && !questStatus.onchange) questStatus.onchange = () => AdventurersTomeApp._onChangeQuestStatus.call(this, questStatus);
 
@@ -7776,6 +7804,20 @@ class AdventurersTomeApp extends HandlebarsApplicationMixin(ApplicationV2) {
     if (requestedSection) this.settingsSection = requestedSection;
     this.activeTab = "settings";
     await this.render({ parts: ["main"] });
+  }
+
+  static async _onOpenMigration(_event, target) {
+    const api = globalThis.ATTestAI.modules.get(MODULE_ID)?.api;
+    const transfer = api?.transfer ?? api?.migration;
+    try {
+      if (typeof transfer?.open !== "function") throw new Error("The transfer tool is unavailable. Reload Foundry and try again.");
+      const menu = target?.closest?.("details.at-tools-menu");
+      if (menu) menu.open = false;
+      return await transfer.open({ tab: target?.dataset?.transferTab || "import", kind: target?.dataset?.transferKind });
+    } catch (error) {
+      console.error("Adventurer's Tome | Import & Export failed to open", error);
+      ui.notifications.error("Adventurer's Tome: Could not open Import & Export. " + error.message);
+    }
   }
 
   static async _onOpenDiceSettings(_event, target) {
@@ -9630,7 +9672,11 @@ Hooks.on("adventurersTomeCampaignDiscoveryUpdated", scheduleIndexViewRefresh);
 Hooks.on("adventurersTomeContactProjectionUpdated", scheduleIndexViewRefresh);
 Hooks.on("adventurersTomeRelationshipEvidenceUpdated", scheduleIndexViewRefresh);
 Hooks.on('adventurersTomeIndexViewChanged',scheduleIndexViewRefresh);
-Hooks.on('adventurersTomePartyTravelChanged',()=>scheduleTomeRefresh());
+Hooks.on("adventurersTomePartyTravelChanged", () => {
+  if (!tomeApp?.rendered) return;
+  if (tomeApp.activeTab === "home") refreshHomePartyLocation(tomeApp.element);
+  else scheduleTomeRefresh();
+});
 Hooks.on("adventurersTomeAuthoringEditingChanged", ({ active } = {}) => {
   if (!active) window.setTimeout(flushQueuedTomeRefresh, 0);
 });

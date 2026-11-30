@@ -276,7 +276,11 @@
 .at-status-block [data-party-change-location] {
   margin-top: .4rem;
   font-size: .75rem;
+  max-width: 100%;
+  height: auto;
+  white-space: normal;
 }
+
 
 .at-quick-links {
   display: flex;
@@ -429,7 +433,9 @@
   display: grid;
   gap: 2px;
   width: 100%;
+  height: auto;
   min-height: 0;
+  max-height: none;
   padding: 6px 0 2px;
   color: inherit;
   font: inherit;
@@ -440,7 +446,8 @@
   box-shadow: none;
 }
 .at-glance .at-glance-location-link strong { margin-inline-start: 18px; overflow-wrap: anywhere; }
-.at-glance button.at-glance-location-link:is(:hover, :focus-visible) { color: #543a21; text-decoration: underline; }
+.at-glance button.at-glance-location-link:enabled:is(:hover, :focus-visible) { color: #543a21; text-decoration: underline; }
+.at-glance button.at-glance-location-link:disabled { opacity: 1; cursor: default; }
 
 .at-home-cards {
   grid-column: 2;
@@ -5143,7 +5150,7 @@
   pointer-events:none;
   background:rgba(8,6,4,var(--at-glass-alpha));
 }
-.adventurers-tome-app[data-at-transparency]:not([data-at-transparency="0"]) .at-shell > *{
+.adventurers-tome-app[data-at-transparency]:not([data-at-transparency="0"]) .at-shell > :not(.at-topbar){
   position:relative;
   z-index:1;
 }

@@ -1,6 +1,7 @@
 globalThis.ATTestAI.assertEnabled();
 import {globalLearning,sourceLearning} from './analysis-learning-scope.mjs';
 import {createIndexDigestPool} from './index-digest-pool.mjs';
+import {isRetiredTemplateSetting} from './foundry-platform.js';
 // GM-local derived index. Canonical documents and Review learning remain the
 // authority; this database can be discarded and rebuilt without losing either.
 const ID='adventurers-tome',REVISION='testai-automatic-language-1';
@@ -206,7 +207,7 @@ async function inputCheckpoint(){
   }
   const worldSettings=[];
   for(const [key,definition]of globalThis.ATTestAI.settings.settings||[]){
-    if(definition.scope!=='world')continue;const dot=key.indexOf('.');if(dot<0)continue;
+    if(definition.scope!=='world'||isRetiredTemplateSetting(key))continue;const dot=key.indexOf('.');if(dot<0)continue;
     worldSettings.push([key,globalThis.ATTestAI.settings.get(key.slice(0,dot),key.slice(dot+1))]);await yieldControl();
   }
   const modules=[...(game.modules?.values?.()||[])].filter(module=>module.active).map(module=>[module.id,module.version]).sort();
@@ -471,7 +472,7 @@ for(const kind of ['Actor','Item','JournalEntry','JournalEntryPage','Scene','Fol
 Hooks.on('adventurersTomeCampaignLearningUpdated',(event={})=>{if(!['created','campaign-linked'].includes(event.reason))decisionEpoch++;request('gm-decision');});
 Hooks.on('updateSetting',setting=>{
   const key=setting?.key;
-  if(!key)return;
+  if(!key||isRetiredTemplateSetting(key))return;
   // Client presentation and private account settings cannot change campaign
   // matching. In particular, saving the observed window must not start a job.
   const localKeys=['windowState','windowMode','tomeTransparency','launcherPosition','favorites','recentItems','recentRefs','lastActiveTab','playerChronicleV1'];

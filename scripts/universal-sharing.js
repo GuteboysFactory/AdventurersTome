@@ -332,7 +332,10 @@ function atusShareDocument(entry,refKey){
     const status=entry.flags?.[ATUS_MODULE_ID]?.status;
     if(['active','dormant','completed','failed'].includes(status))detail=status[0].toUpperCase()+status.slice(1);
   }
-  return `<div class="at-doc-chat-summary">${art?`<img src="${atusEscape(art)}" alt="" loading="lazy">`:''}<div><small>${label}</small>${detail?`<p>${atusEscape(detail)}</p>`:''}<p>${entry.toAnchor({name:`Open ${entry.name}`}).outerHTML}</p></div></div>`;
+  const link = refKey
+    ? `<button type="button" class="at-tome-chat-link" data-atus-open-entry="${atusEscape(refKey)}"><i class="fa-solid fa-book-open" aria-hidden="true"></i> ${atusEscape(`Open ${entry.name} in Tome`)}</button>`
+    : entry.toAnchor({name:`Open ${entry.name}`}).outerHTML;
+  return `<div class="at-doc-chat-summary"${refKey ? '' : ' data-atus-native-share=""'}>${art?`<img src="${atusEscape(art)}" alt="" loading="lazy">`:''}<div><small>${label}</small>${detail?`<p>${atusEscape(detail)}</p>`:''}<p>${link}</p></div></div>`;
 }
 
 async function atusCreateChat(payload, whisper = []) {
@@ -478,7 +481,39 @@ function atusEnhance() {
   atusEnsureTopShare(root);
 }
 
+function atusChatReference(target, api) {
+  if (!target.closest(".chat-message .adventurers-tome-share-card .at-doc-chat-summary")) return "";
+  const button = target.closest("button[data-atus-open-entry]");
+  if (button) return button.dataset.atusOpenEntry;
+  // Old Tome journal shares stored only a Foundry UUID. Sheet and Item shares keep their native link.
+  const legacy = target.closest(".at-doc-chat-summary:not([data-atus-native-share]) a.content-link[data-uuid]");
+  const uuid = legacy?.dataset.uuid;
+  return /^JournalEntry\.[^.]+$/.test(uuid || "") ? api?.refForDocument?.(uuid) || "" : "";
+}
+
+async function atusOpenChatReference(api, refKey) {
+  try {
+    if (!await api?.openRef?.(refKey)) {
+      return ui.notifications.warn("Adventurer's Tome: This entry is unavailable in Tome.");
+    }
+    const app = api.app?.();
+    if (app?._atWindowDocked) await globalThis.AdventurersTomeWindowDock?.restore(app);
+    await app?.maximize?.();
+    app?.bringToFront?.();
+  } catch (error) {
+    ui.notifications.error(error.message);
+  }
+}
+
 function atusHandleClick(event) {
+  const api = globalThis.ATTestAI.modules.get(ATUS_MODULE_ID)?.api;
+  const refKey = atusChatReference(event.target, api);
+  if (refKey) {
+    event.preventDefault();
+    event.stopPropagation();
+    return atusOpenChatReference(api, refKey);
+  }
+
   const publicButton = event.target.closest("[data-atus-public]");
   if (publicButton) {
     event.preventDefault();

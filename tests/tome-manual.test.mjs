@@ -45,7 +45,8 @@ test('manual search uses both languages, aliases and instructions with appropria
       ['dice-appearance','färgväljare token collision'],
       ['access','who can see observer'],
       ['scene-navigation','previous scene flytta spelarna'],
-      ['quick-search','compendium kortkommando']
+      ['quick-search','compendium kortkommando'],
+      ['foundry-world-copy','14.371 privata anteckningar private notes']
     ])assert.ok(manualMatches(byId(gm,id).searchText,query),locale+': '+query);
     assert.ok(player.every(section=>!section.gmOnly));
     assert.equal(byId(player,'private-token-note'),undefined);

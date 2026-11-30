@@ -1,3 +1,11 @@
+## 2.1.14
+
+- Verify Foundry 14.371 while retaining support for 13.351. Adapt map markers, campaign analysis, chat roll modes and dice audio for the supported Foundry versions.
+- Update Party Location live from the flag, with a GM-selected world map, an adjustable flag size and one status in Home.
+- Add a full world ZIP download through Tome when the server administrator has prepared and enabled it. Fix import history and settings menu clicks at every transparency level.
+- Open shared Tome entries directly from chat with a higher-contrast button. Character sheet and item links still open in Foundry.
+- See [the 2.1.14 release notes](docs/V2.1.14_STABLE_RELEASE.md).
+
 ## 2.1.13
 
 - Animate Foundry rolls on the map and reveal each die in chat when it settles. Players can set their dice appearance, sounds and fade duration.

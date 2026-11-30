@@ -3,18 +3,19 @@ import {readFileSync} from 'node:fs';
 import {test} from 'node:test';
 import vm from 'node:vm';
 import {compactPath,pathLength,sliceTravelPath} from '../scripts/travel-geometry.mjs';
-import {archiveRouteKey,changeTravelPlan,newTravelPlan,pinKey,publicTravelPlan,removeTravelRecords,trailMarkKey} from '../scripts/travel-plan.mjs';
+import {mapPlaceKind,mapPlaceKinds,mapPlaceNameUnknown} from '../scripts/map-place-labels.mjs';
+import {archiveRouteKey,changeTravelPlan,newTravelPlan,pinKey,publicFreeTravelGoal,publicTravelPlan,removeTravelRecords,trailMarkKey} from '../scripts/travel-plan.mjs';
 
 const source = readFileSync(new URL('../scripts/party-travel.js', import.meta.url), 'utf8').replace(/^import .*;\r?\n/gm,'');
 
 function fixture() {
   const gm = {id:'gm', isGM:true}, player = {id:'player', isGM:false};
   const privatePins = new Set(), rendered = [], flags = [];
-  const hooks=new Map(), ready=[], coreReady=[];
+  const hooks=new Map(), ready=[], coreReady=[], init=[], settings=new Map();
   const scene = {id:'map', name:'Campaign map', active:true, notes:new Map()};
-  function addPin(id, name, x) {
+  function addPin(id, name, x, icon='village') {
     const entry = {id:`place-${id}`, name};
-    const note = {id, entry, x, y:80, get flags() { return privatePins.has(id) ? {'realm-guard':{mapMarkerVisible:false}} : {}; }};
+    const note = {id, entry, x, y:80, texture:{src:`icons/svg/${icon}.svg`}, get flags() { return privatePins.has(id) ? {'realm-guard':{mapMarkerVisible:false}} : {}; }};
     scene.notes.set(id, note);
     return {sceneId:scene.id, noteId:id};
   }
@@ -39,15 +40,20 @@ function fixture() {
   let saved = {stops:[]};
   let privatePlan = {};
   let marks = {};
+  let primaryMap = '';
+  let flagSize = 100;
   const privateNotes = [];
   const api = {canView:()=>true, getWorldProfile:entry=>entry?.flags?.['adventurers-tome']?.worldProfile || {category:'location'},
     privateVaultUI:{open:async (entry,options)=>privateNotes.push([entry,options.write])}};
   const game = {
     user:gm, users:{contents:[gm,player]}, world:{id:'qa'}, scenes:new Map([[scene.id,scene]]),
-    settings:{get:(_module,key)=>key==='privateTravelPlanV1'?privatePlan:key==='personalTravelMarksV1'?marks:saved, set:async (_module,key,data)=>{
+    settings:{register:(_module,key,config)=>settings.set(key,config),get:(_module,key)=>key==='currentLocation'?'':key==='partyFlagSize'?flagSize:key==='partyWorldMap'?primaryMap:key==='privateTravelPlanV1'?privatePlan:key==='personalTravelMarksV1'?marks:saved, set:async (_module,key,data)=>{
       if (key==='privateTravelPlanV1') privatePlan=data;
       else if (key==='personalTravelMarksV1') marks=data;
+      else if (key==='partyWorldMap') primaryMap=data;
+      else if (key==='partyFlagSize') flagSize=data;
       else saved=data;
+      settings.get(key)?.onChange?.(data);
     }}
   };
   Object.defineProperty(game.scenes,'contents',{get:()=>[...game.scenes.values()]});
@@ -61,11 +67,12 @@ function fixture() {
     return [note];
   };
   const context = vm.createContext({
-    game, compactPath,pathLength,sliceTravelPath,pinKey,archiveRouteKey,changeTravelPlan,newTravelPlan,publicTravelPlan,removeTravelRecords,trailMarkKey, Hooks:{once:(name,fn)=>{
+    game, compactPath,pathLength,sliceTravelPath,mapPlaceKind,mapPlaceKinds,mapPlaceNameUnknown,pinKey,archiveRouteKey,changeTravelPlan,newTravelPlan,publicFreeTravelGoal,publicTravelPlan,removeTravelRecords,trailMarkKey, Hooks:{once:(name,fn)=>{
+      if(name==='init')init.push(fn);
       if(name==='ready')ready.push(fn);
       if(name==='adventurersTomeCoreApiReady')coreReady.push(fn);
-    },on:(name,fn)=>hooks.set(name,fn),callAll(){}},
-    ATTestAI:{modules:{get:()=>({api})}}, PIXI:{Graphics},document:{addEventListener(){}},ui:{notifications:{info(){}}},
+    },on:(name,fn)=>hooks.set(name,fn),callAll:(name,...args)=>hooks.get(name)?.(...args)},
+    ATTestAI:{modules:{get:()=>({api})},settings:game.settings}, PIXI:{Graphics},document:{addEventListener(){},querySelector:()=>null},ui:{notifications:{info(){}}},
     CONST:{DOCUMENT_OWNERSHIP_LEVELS:{NONE:0,OBSERVER:2}},
     JournalEntry:{create:async data=>{
       const entry = {...data, id:`place-${entries.size + 1}`, delete:async()=>entries.delete(entry.id)};
@@ -82,7 +89,7 @@ function fixture() {
   vm.runInContext(source, context);
   const point = {sceneId:scene.id,x:124,y:380};
   const mapActions = context.mapActions;
-  return {game, api, canvas:context.canvas, player, scene, addPin, entries, privateNotes, privatePins, rendered, flags, ticks, saved:()=>saved.stops, destination:()=>saved.destination,
+  return {game, api, context, init:()=>init.splice(0).forEach(fn=>fn()), canvas:context.canvas, player, scene, addPin, entries, privateNotes, privatePins, rendered, flags, ticks, saved:()=>saved.stops, destination:()=>saved.destination,
     loadShared:state=>{saved=state;}, shared:()=>saved, fire:hook=>hooks.get(hook)?.(),
     loadPrivate:state=>{privatePlan=state;}, publishCore:()=>coreReady.splice(0).forEach(start=>start(api)),
     privatePlan:()=>privatePlan, marks:()=>marks,
@@ -90,6 +97,7 @@ function fixture() {
     readyWithPlanner(){const script=readFileSync(new URL('../scripts/travel-planner.js',import.meta.url),'utf8').replace(/^import .*;\r?\n/gm,'');vm.runInContext(script,context);ready.forEach(start=>start());},
     waypoints:()=>saved.waypoints,
     mockDialog:result=>{nextMarker=result;}, promptOptions:()=>promptOptions, actions:noteId=>mapActions(point,noteId),
+    cancelJournalCreation:()=>{context.JournalEntry.create=async()=>undefined;},
     mockConfirm:confirm=>{context.foundry.applications.api.DialogV2.confirm=confirm;},
     write:(stop, previous=JSON.stringify(context.travelState()))=>context.travelWrite(stop,'gm','qa',previous),
     current:context.travelLocationInfo, focus:context.focusPartyLocation, draw:context.travelDraw, clear:context.travelClearOverlay};
@@ -234,6 +242,20 @@ test('a stale dialog or a deleted pin cannot overwrite the route', async () => {
   assert.equal(qa.current().name,'Bree');
 });
 
+test('cancelling journal creation leaves markers, notes and travel unchanged', async () => {
+  const qa=fixture();
+  qa.cancelJournalCreation();
+  qa.mockDialog({name:'Test location',text:'Test note',pinStyle:'standard'});
+  for(const name of ['Place Marker…','Place Note…','Add Waypoint…','Set Final Destination…']){
+    await qa.actions().find(button=>button.label===name).run();
+  }
+  assert.equal(qa.scene.notes.size,0);
+  assert.equal(qa.entries.size,0);
+  assert.equal(qa.saved().length,0);
+  assert.equal(qa.waypoints(),undefined);
+  assert.equal(qa.destination(),undefined);
+});
+
 test('the map menu places notes, markers and waypoints at the click and reuses existing places', async () => {
   const qa=fixture();
   const run = (label,noteId) => qa.actions(noteId).find(action=>action.label===label).run();
@@ -295,6 +317,7 @@ test('a green dash moves while the flag stays put and hides private destinations
   qa.game.user={id:'gm',isGM:true};
   await qa.write({arrive:true});
   assert.equal(qa.current().name,'Fornost');
+  assert.equal(qa.current().canFocus,true);
   assert.equal(qa.saved().length,2);
   assert.equal(qa.destination(),null);
   qa.clear();
@@ -516,24 +539,171 @@ test('the player can recolor a completed leg on their own map and cannot delete 
   assert.ok(drawn.styles.some(([,color])=>color===0x67d57c));
 });
 
-test('Home shows the two places between waypoints and opens the map at the flag without activating the scene', async () => {
-  const qa=fixture(), start=qa.addPin('a','Bree',20), target=qa.addPin('b','Fornost',120);
-  const cursor={sceneId:qa.scene.id,x:53,y:112};
+test('Home shows a travel status and opens the exact flag without activating the scene', async () => {
+  const qa=fixture(), start=qa.addPin('a','Bree',20), target=qa.addPin('b','Fornost',120,'ruin');
+  qa.addPin('bridge','Last Bridge',89,'bridge');
+  const hamlet=qa.addPin('hamlet','Foxdale',104);
+  const unresolved=qa.addPin('private-page','Private page',90);
+  Object.assign(qa.scene.notes.get(unresolved.noteId),{y:112,pageId:'unavailable'});
+  const cursor={sceneId:qa.scene.id,x:90,y:112};
   qa.api.travelPlanner={routes:()=>[{stops:[start],ahead:[target],cursor}]};
   const actions=[];
   qa.api.app=()=>({rendered:true,minimize:async()=>actions.push('minimize')});
   qa.scene.view=async()=>{actions.push('view');qa.canvas.scene=qa.scene;};
   qa.canvas.animatePan=async point=>actions.push([point.x,point.y]);
-  assert.equal(qa.current().description,'Between Bree and Fornost');
+  assert.equal(qa.current().status,'On the road');
+  assert.equal(qa.current().id,'');
   qa.canvas.scene={id:'another-map'};
   await qa.focus();
-  assert.deepEqual(actions,['view','minimize',[53,112]]);
+  assert.deepEqual(actions,['view','minimize',[90,112]]);
+  const journal=qa.scene.notes.get(hamlet.noteId).entry;
+  qa.api.canView=(entry,user)=>user.isGM||entry!==journal;
+  assert.equal(qa.current().description,'On the road');
   qa.game.user=qa.player;
+  assert.equal(qa.current().description,'On the road');
   qa.privatePins.add('b');
-  assert.equal(qa.current().description,'On the road from Bree');
+  assert.equal(qa.current().description,'On the road');
   qa.privatePins.add('a');
-  assert.equal(qa.current().description,'');
-  await assert.rejects(qa.focus(), /unavailable/);
+  assert.equal(qa.current().description,'On the road');
+  assert.equal(qa.current().canFocus,true);
+});
+
+test('Home shows the generic arrived label until the marker name is revealed',()=>{
+  const qa=fixture(), start=qa.addPin('a','Foxdale',20), destination=qa.addPin('b','Private journal title',120,'ruin');
+  const baseNote=qa.scene.notes.get(destination.noteId);
+  const note={...baseNote,text:'Unknown ruin',flags:{'adventurers-tome':{mapNameUnknown:true},'realm-guard':{mapMarkerVisible:true}}};
+  qa.scene.notes.set(destination.noteId,note);
+  qa.api.canView=(entry,user)=>user.isGM||entry!==note.entry;
+  qa.game.user=qa.player;
+  const route={mode:'free',stops:[start],ahead:[],final:destination,flag:{sceneId:qa.scene.id,x:81,y:112}};
+  qa.api.travelPlanner={routes:()=>[route]};
+  assert.equal(qa.current().status,'On the road');
+  route.flag={sceneId:qa.scene.id,x:120,y:80};
+  assert.equal(qa.current().description,'At an unknown ruin');
+  assert.doesNotMatch(qa.current().description,/Private journal title/);
+  note.flags['adventurers-tome'].mapPlaceKind='cave';
+  note.text='Unknown cave';
+  assert.equal(qa.current().status,'At an unknown cave');
+  note.flags['adventurers-tome'].mapNameUnknown=false;
+  note.text='Fornost';
+  assert.equal(qa.current().status,'At Fornost');
+  note.flags['realm-guard'].mapMarkerVisible=false;
+  assert.equal(qa.current().status,'On the road');
+});
+
+test('Home reports a GM-only stop to the GM and a permitted legacy label to players',()=>{
+  const qa=fixture(), bree=qa.addPin('bree','Bree',120);
+  qa.addPin('foxdale','Foxdale',320);
+  const note=qa.scene.notes.get(bree.noteId);
+  const flag={sceneId:qa.scene.id,x:note.x,y:note.y};
+  qa.loadShared({stops:[bree],basicFlag:flag});
+  qa.api.canView=(entry,user)=>user.isGM||entry!==note.entry;
+
+  assert.equal(qa.current().description,'At Bree');
+  qa.game.user=qa.player;
+  assert.equal(qa.current().description,'On the road');
+
+  note.entry.testUserPermission=(_user,level)=>level==='LIMITED';
+  assert.equal(qa.current().status,'At Bree');
+  qa.privatePins.add(bree.noteId);
+  assert.equal(qa.current().status,'On the road');
+});
+
+test('a shared flag update refreshes the already-open Home views for GM and player',async()=>{
+  const main=readFileSync(new URL('../scripts/adventurers-tome.js',import.meta.url),'utf8');
+  const helpers=main.slice(main.indexOf('function homePartyLocationSettings()'),main.indexOf('// Session-local only:'));
+  const hook=main.slice(main.indexOf('Hooks.on("adventurersTomePartyTravelChanged"'),main.indexOf('Hooks.on("adventurersTomeAuthoringEditingChanged"'));
+  const opened=[fixture(),fixture()];
+  opened[1].game.user=opened[1].player;
+  function prepare(qa) {
+    const locations={status:[{},{}],summary:[{}]};
+    const button={disabled:true};
+    const lookup=selector=>locations[selector.match(/data-party-home-(\w+)/)?.[1]]||[];
+    const root={querySelector:selector=>selector.startsWith('button')?button:lookup(selector)[0],querySelectorAll:lookup};
+    Object.assign(qa.context,{MODULE_ID:'adventurers-tome',tomeApp:{rendered:true,activeTab:'home',element:root},
+      scheduleTomeRefresh:()=>assert.fail('Home should not require a full refresh')});
+    qa.api.partyTravel={location:qa.current};
+    vm.runInContext(helpers+hook,qa.context);
+    qa.init();
+    qa.addPin('bree','Bree',120);
+    qa.addPin('foxdale','Foxdale',320);
+    return {locations,button};
+  }
+  const views=opened.map(prepare);
+  const update=async state=>Promise.all(opened.map(qa=>qa.game.settings.set('adventurers-tome','partyTravelV1',state)));
+  await update({stops:[],basicFlag:{sceneId:'map',x:230,y:120}});
+  for (const {locations,button} of views) {
+    assert.deepEqual(locations.status.map(node=>node.textContent),['On the road','On the road']);
+    assert.equal(locations.summary[0].textContent,'On the road');
+    assert.equal(button.disabled,false);
+  }
+  await update({stops:[],basicFlag:{sceneId:'map',x:120,y:80}});
+  for (const {locations} of views) {
+    assert.deepEqual(locations.status.map(node=>node.textContent),['At Bree','At Bree']);
+    assert.equal(locations.summary[0].textContent,'At Bree');
+  }
+  await update({stops:[]});
+  for (const {locations,button} of views) {
+    assert.equal(locations.status[0].textContent,'Unmarked');
+    assert.equal(locations.summary[0].textContent,'Unmarked');
+    assert.equal(button.disabled,true);
+  }
+});
+
+test('free travel shows arrival or travel from the latest flag position', () => {
+  const qa=fixture(), start=qa.addPin('a','Bree',20);
+  qa.addPin('b','Last Bridge',115,'bridge');
+  qa.addPin('c','The Ford',208,'ford');
+  qa.loadShared({stops:[start],basicFlag:{sceneId:qa.scene.id,x:198,y:80},basicTrail:[
+    {sceneId:qa.scene.id,points:[{x:20,y:80},{x:115,y:80}]},
+    {sceneId:qa.scene.id,points:[{x:115,y:80},{x:198,y:80}]}
+  ]});
+  qa.game.user=qa.player;
+  assert.equal(qa.current().description,'At The Ford');
+  qa.privatePins.add('b');
+  assert.equal(qa.current().description,'At The Ford');
+  qa.loadShared({...qa.shared(),basicFlag:{sceneId:qa.scene.id,x:95,y:110}});
+  assert.equal(qa.current().description,'On the road');
+});
+
+test('the GM-selected world map keeps its flag when the party moves to another scene',async()=>{
+  const qa=fixture(), bree=qa.addPin('a','Bree',20);
+  const local={id:'local',name:'Inn',active:true,notes:new Map([['entry',{id:'entry',entry:{id:'inn',name:'Inn'},x:150,y:80}]])};
+  qa.game.scenes.set(local.id,local);
+  qa.api.travelPlanner={routes:()=>null,canShareScene:()=>true,controlled:()=>false};
+  const worldFlag={sceneId:qa.scene.id,x:85,y:110};
+  qa.loadShared({stops:[bree],basicFlag:worldFlag});
+  qa.mockDialog(qa.scene.id);
+  await qa.actions().find(item=>item.label==='Primary world map…').run();
+  await qa.write({sceneId:local.id,noteId:'entry'});
+  assert.equal(qa.shared().basicMapFlags[qa.scene.id],worldFlag);
+  qa.game.user=qa.player;
+  assert.equal(qa.current().status,'Last position on the world map');
+  qa.draw();
+  assert.ok(qa.flags.at(-1).operations.some(([op,x,y])=>op==='line'&&x===85&&y===74));
+  qa.canvas.scene=local;
+  qa.scene.view=async()=>{qa.canvas.scene=qa.scene;};
+  qa.canvas.animatePan=async point=>assert.deepEqual([point.x,point.y],[85,110]);
+  await qa.focus();
+  qa.game.user={id:'gm',isGM:true};
+  await qa.write({undo:true});
+  assert.equal(qa.shared().basicMapFlags,null);
+  assert.equal(qa.shared().basicFlag,worldFlag);
+});
+
+test('the GM can resize the flag for everyone without moving it',async()=>{
+  const qa=fixture(), flag={sceneId:qa.scene.id,x:60,y:100};
+  qa.loadShared({basicFlag:flag});
+  qa.draw();
+  const original=qa.flags.at(-1);
+  qa.mockDialog(150);
+  await qa.actions().find(action=>action.label==='Party flag size…').run();
+  qa.game.user=qa.player;
+  qa.draw();
+  assert.equal(original.destroyed,true);
+  assert.ok(qa.flags.at(-1).operations.some(([op,x,y])=>op==='line'&&x===60&&y===46));
+  assert.equal(qa.shared().basicFlag,flag);
+  assert.equal(qa.actions().length,0);
 });
 
 test('the shared flag is drawn through fog and the GM guide runs through the waypoint to the exact goal', () => {

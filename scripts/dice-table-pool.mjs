@@ -81,7 +81,7 @@ function mountDicePool(_app, surfaces) {
   const fallback = game.system.id === GENESYS_ID
     ? genesysPoolAdapter(game.genesysVtt?.dice, {
       chat: foundry.documents.ChatMessage,
-      rollMode: () => game.settings.get("core", "rollMode"),
+      settings: game.settings,
       blindRoll: () => foundry.dice.Roll.create("0").evaluate(),
       localize: key => text(`Genesys.${key}`)
     })

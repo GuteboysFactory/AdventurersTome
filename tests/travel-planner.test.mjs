@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {test} from 'node:test';
 import vm from 'node:vm';
-import {changeTravelPlan, newTravelPlan, pinKey, publicTravelPlan} from '../scripts/travel-plan.mjs';
+import {changeTravelPlan, newTravelPlan, pinKey, publicFreeTravelGoal, publicTravelPlan} from '../scripts/travel-plan.mjs';
 import {compactPath,pathLength,segmentLength,sliceTravelPath,nearestOnPath} from '../scripts/travel-geometry.mjs';
 
 const pin = noteId => ({sceneId:'map',noteId});
@@ -121,17 +121,19 @@ test('the Foundry adapter stores the full plan only in account settings and repu
   const src = readFileSync(new URL('../scripts/travel-planner.js',import.meta.url),'utf8').replace(/^import .*;\r?\n/gm,'');
   const settings = new Map([['partyTravelV1',{stops:[bree],destination:null}],['privateTravelPlanV1',{}]]);
   const scopes = new Map();
-  const journeys = new Map([bree,bridge,fornost,ford].map(pin=>[pin.noteId,{name:pin.noteId,ownership:{default:2}}]));
+  const inn={sceneId:'inn',noteId:'door'};
+  const journeys = new Map([bree,bridge,fornost,ford,inn].map(pin=>[pin.noteId,{name:pin.noteId,ownership:{default:2}}]));
   const scene={id:'map',active:true};
+  const innScene={id:'inn',active:true};
   const session = {id:'session',name:'Session 7',ownership:{default:2}};
-  const api = {resolveEntry:()=>session,getGroup:()=>[],canView:()=>true,partyTravel:{state:()=>({stops:[bree],waypoints:[],destination:null}),isWaypoint:note=>Boolean(note),refresh(){},resolve:pin=>{
+  const api = {resolveEntry:()=>session,getGroup:()=>[],canView:()=>true,partyTravel:{state:()=>({stops:[bree],waypoints:[],destination:null}),isWaypoint:note=>Boolean(note),refresh(){},offerMarkerScenes(){},resolve:pin=>{
     const entry = journeys.get(pin?.noteId);
-    if (entry) return {entry,note:{},scene};
+    if (entry) return {entry,note:{x:20,y:40},scene:pin.sceneId==='inn'?innScene:scene};
   }}};
-  const game = {user:{id:'gm',isGM:true},world:{id:'world'},scenes:new Map([[scene.id,scene]]),users:{contents:[]},settings:{get:(_id,key)=>settings.get(key),
+  const game = {user:{id:'gm',isGM:true},world:{id:'world'},scenes:new Map([[scene.id,scene],[innScene.id,innScene]]),users:{contents:[]},settings:{get:(_id,key)=>settings.get(key),
     register:(_id,key,config)=>scopes.set(key,config.scope),set:async (_id,key,value)=>settings.set(key,value)}};
   let serial = 0;
-  const ctx = vm.createContext({game,structuredClone,changeTravelPlan,newTravelPlan,pinKey,publicTravelPlan,compactPath,pathLength,segmentLength,sliceTravelPath,ATTestAI:{modules:{get:()=>({api})}},
+  const ctx = vm.createContext({game,structuredClone,changeTravelPlan,newTravelPlan,pinKey,publicFreeTravelGoal,publicTravelPlan,compactPath,pathLength,segmentLength,sliceTravelPath,ATTestAI:{modules:{get:()=>({api})}},
     Hooks:{once:(name,run)=>{if(name==='init')run();}},foundry:{utils:{randomID:()=>`id-${++serial}`}},
     CONST:{DOCUMENT_OWNERSHIP_LEVELS:{OBSERVER:2,LIMITED:1,INHERIT:-1}}});
   vm.runInContext(src,ctx);
@@ -150,6 +152,14 @@ test('the Foundry adapter stores the full plan only in account settings and repu
   assert.equal(undoRoute.label,'Undo route change');
   await undoRoute.run();
   assert.equal(settings.get('partyTravelV1').routes[0].final,null);
+  await act({type:'freeTravel',sceneId:'map',points:[{x:20,y:40},{x:55,y:60}]});
+  await act({type:'position',pin:inn});
+  const local=settings.get('partyTravelV1').routes[0];
+  assert.equal(local.flag.sceneId,'inn');
+  assert.deepEqual(JSON.parse(JSON.stringify(local.mapFlags.map)),{sceneId:'map',x:55,y:60});
+  await act({type:'undo'});
+  assert.equal(settings.get('partyTravelV1').routes[0].mapFlags,undefined);
+  assert.equal(settings.get('partyTravelV1').routes[0].flag.x,55);
   await act({type:'configure',enabled:false,visibility:'travelled',sessionId:'session'});
   assert.equal(settings.get('partyTravelV1').plannerOwner,null);
   assert.match(JSON.stringify(settings.get('privateTravelPlanV1')),/Hidden ambush/);
@@ -231,17 +241,27 @@ test('finishing archives travelled pins and session log IDs, and filters the arc
 test('the public free-travel view always shares the flag on the map, with either the area or explicitly known goal',()=>{
   const coordinates=new Map([['bree',{sceneId:'map',x:10,y:20}],['fornost',{sceneId:'map',x:721,y:416}]]);
   let plan={...newTravelPlan('party',{stops:[bree],destination:fornost},['edrik']),mode:'free',enabled:true,events:{'map:bridge':check}};
+  plan.groups[0].mapFlags={map:{sceneId:'map',x:23,y:40},private:{sceneId:'private',x:1234,y:416}};
   const project=()=>publicTravelPlan(plan,()=>false,()=>false,{resolvePosition:pin=>coordinates.get(pin?.noteId),canShareScene:id=>id==='map'});
   const area={sceneId:'map',x:640,y:390,radius:115};
   plan=changeTravelPlan(plan,{type:'goalArea',area});
   assert.deepEqual(project().routes[0].flag,coordinates.get('bree'));
   assert.deepEqual(project().routes[0].goalArea,area);
   assert.deepEqual(project().routes[0].ahead,[]);
-  assert.doesNotMatch(JSON.stringify(project()),/fornost|721|Hidden ambush/);
+  assert.deepEqual(project().routes[0].mapFlags,{map:{sceneId:'map',x:23,y:40}});
+  assert.doesNotMatch(JSON.stringify(project()),/fornost|721|1234|Hidden ambush/);
   plan=changeTravelPlan(plan,{type:'goalVisibility',visibility:'exact'});
   assert.equal(project().routes[0].goalArea,null);
   assert.deepEqual(project().routes[0].goalPoint,coordinates.get('fornost'));
   assert.doesNotMatch(JSON.stringify(project()),/fornost|Hidden ambush/);
+  const revealMarker=()=>publicTravelPlan(plan,()=>false,()=>false,{resolvePosition:pin=>coordinates.get(pin?.noteId),
+    canShareScene:id=>id==='map',canShareGoal:pin=>pin.noteId==='fornost'});
+  plan=changeTravelPlan(plan,{type:'goalVisibility',visibility:'auto'});
+  assert.deepEqual(revealMarker().routes[0].final,fornost);
+  assert.equal(project().routes[0].goalPoint,null);
+  plan=changeTravelPlan(plan,{type:'goalVisibility',visibility:'hidden'});
+  assert.equal(revealMarker().routes[0].final,null);
+  assert.equal(revealMarker().routes[0].goalPoint,null);
 });
 
 test('only the authenticated driver can move the flag, and only a marker drop triggers its private event',async()=>{
@@ -263,7 +283,7 @@ test('only the authenticated driver can move the flag, and only a marker drop tr
     settings:{get:(_id,key)=>settings.get(key),set:async (_id,key,value)=>settings.set(key,value)}};
   let n=0;
   const alerts=[];
-  const ctx=vm.createContext({game,structuredClone,changeTravelPlan,newTravelPlan,pinKey,publicTravelPlan,compactPath,pathLength,segmentLength,sliceTravelPath,
+  const ctx=vm.createContext({game,structuredClone,changeTravelPlan,newTravelPlan,pinKey,publicFreeTravelGoal,publicTravelPlan,compactPath,pathLength,segmentLength,sliceTravelPath,
     ATTestAI:{modules:{get:()=>({api})}},Hooks:{once(){}},ui:{notifications:{info:msg=>alerts.push(msg),warn:msg=>alerts.push(msg)}},
     foundry:{utils:{randomID:()=>`id-${++n}`,escapeHTML:String},applications:{api:{DialogV2:{wait:async()=>false}}}},
     CONST:{DOCUMENT_OWNERSHIP_LEVELS:{OBSERVER:2,LIMITED:1,INHERIT:-1}}});

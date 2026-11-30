@@ -1,7 +1,11 @@
 import {compactPath,pathLength,sliceTravelPath} from './travel-geometry.mjs';
+import {mapPlaceKind,mapPlaceKinds,mapPlaceNameUnknown} from './map-place-labels.mjs';
 
 const TRAVEL_MODULE = "adventurers-tome";
 const TRAVEL_SETTING = "partyTravelV1";
+const TRAVEL_WORLD_MAP = "partyWorldMap";
+const TRAVEL_FLAG_SIZE = "partyFlagSize";
+const DEFAULT_FLAG_SIZE = 120;
 const TRAVEL_SCENE_FLAG = "partyLinkedScene";
 const MARKER_SCENES_FLAG = "partyLinkedScenes";
 const MAP_ART = "modules/adventurers-tome/assets/";
@@ -14,7 +18,8 @@ let travelSaving = false;
 function travelState() {
   const data = game.settings.get(TRAVEL_MODULE, TRAVEL_SETTING);
   return {stops: Array.isArray(data?.stops) ? data.stops : [], waypoints:Array.isArray(data?.waypoints) ? data.waypoints : [], destination: data?.destination || null,
-    basicFlag:data?.basicFlag||null,basicTrail:Array.isArray(data?.basicTrail)?data.basicTrail:[],basicWaypointReached:Boolean(data?.basicWaypointReached)};
+    basicFlag:data?.basicFlag||null,basicTrail:Array.isArray(data?.basicTrail)?data.basicTrail:[],basicWaypointReached:Boolean(data?.basicWaypointReached),
+    ...(data?.basicMapFlags?{basicMapFlags:data.basicMapFlags}:{})};
 }
 
 const samePin = (first, second) => Boolean(first && second && first.sceneId === second.sceneId && first.noteId === second.noteId);
@@ -47,11 +52,11 @@ function travelResolveStop(stop, user = game.user) {
 
 function basicRouteView(state=travelState()) {
   if (!state.basicFlag && !state.basicTrail.length) {
-    return {stops:state.stops,ahead:[...state.waypoints,state.destination],final:state.destination,moving:true};
+    return {stops:state.stops,ahead:[...state.waypoints,state.destination],final:state.destination,moving:true,mapFlags:state.basicMapFlags};
   }
   const last=travelResolveStop(state.stops.at(-1));
   const flag=state.basicFlag||(last&&{x:last.note.x,y:last.note.y,sceneId:last.scene.id});
-  return {mode:'free',stops:state.stops,ahead:game.user.isGM?state.waypoints:[],final:state.destination,flag,trail:state.basicTrail};
+  return {mode:'free',stops:state.stops,ahead:game.user.isGM?state.waypoints:[],final:state.destination,flag,trail:state.basicTrail,mapFlags:state.basicMapFlags};
 }
 
 function basicFlagHandle(state=travelState()) {
@@ -106,34 +111,118 @@ function basicUndoAction(sceneId) {
   if (label) return {label,run:()=>travelWrite({undo:true,requireSnapshot:true},owner,worldId,original)};
 }
 
+function visibleMapMarkerName(note, viewers) {
+  if (!note) return '';
+  const tome=note?.flags?.[TRAVEL_MODULE]?.mapMarkerVisible;
+  const realm=note?.flags?.['realm-guard']?.mapMarkerVisible;
+  const text=String(note?.text??'').trim();
+  if (tome===false || realm===false) return '';
+  if (text&&(tome===true || realm===true)) return text;
+  if (note.pageId && !note.page) return '';
+  const access=note.page||note.entry;
+  const limited=CONST.DOCUMENT_OWNERSHIP_LEVELS.LIMITED??1;
+  const readable=viewers.length ? viewers.every(user=>access?.testUserPermission?.(user,'LIMITED')) :
+    (access?.ownership?.default??0)>=limited;
+  if (!readable) return '';
+  if (text) return text;
+  const tomeAccess=travelApi()?.getAccess?.(access);
+  return tomeAccess?.visibility==='gm'||tomeAccess?.discovered===false?'':String(access?.name??'').trim();
+}
+
+const travelIsPlaceMarker=note=>travelIsWaypoint(note)||mapPlaceKind(note)!=='other';
+
+function travelKnownMarker(pin, viewers) {
+  const scene=game.scenes.get(pin?.sceneId), note=scene?.notes.get(pin?.noteId);
+  if (!note || !travelCanOpenScene(scene) || ![note.x,note.y].every(Number.isFinite) ||
+      note.flags?.[TRAVEL_MODULE]?.mapMarkerVisible===false || note.flags?.['realm-guard']?.mapMarkerVisible===false) return null;
+  const markerName=visibleMapMarkerName(note,viewers);
+  const place = travelResolveStop(pin);
+  const entry=place?.entry;
+  const nameOnly=markerName ? {scene,note,name:markerName,id:''} : null;
+  if (!entry || !travelIsPlaceMarker(note) || (note.pageId&&!note.page)) return nameOnly;
+  const result={scene,note,name:markerName||entry.name,id:entry.id};
+  if (viewers.length) return viewers.every(user=>travelResolveStop(pin,user)) ? result : nameOnly;
+  const access=travelApi()?.getAccess?.(entry);
+  const observer=CONST.DOCUMENT_OWNERSHIP_LEVELS.OBSERVER;
+  if ((entry.ownership?.default ?? 0)<observer || access?.visibility==='gm' || access?.discovered===false ||
+      (note.page && (note.page.ownership?.default ?? 0)<observer)) return nameOnly;
+  return result;
+}
+
+function travelMarkerContains(note, point) {
+  const radius=(note.iconSize||40)/2;
+  return Math.abs(note.x-point.x)<=radius && Math.abs(note.y-point.y)<=radius;
+}
+
+function nearestTravelMarkerAtPoint(markers, point) {
+  let nearest=null, distance=Infinity;
+  for (const marker of markers) {
+    const {note}=marker;
+    if (!travelMarkerContains(note,point)) continue;
+    const squared=(note.x-point.x)**2+(note.y-point.y)**2;
+    if (squared<distance) { nearest=marker; distance=squared; }
+  }
+  return nearest;
+}
+
+function primaryTravelScene() {
+  const id=game.settings.get(TRAVEL_MODULE,TRAVEL_WORLD_MAP);
+  return typeof id==='string'?id:'';
+}
+
+function travelRoutePosition(route) {
+  const flag=route.mode==='free'?route.flag:route.cursor;
+  if (flag) return flag;
+  const current=route.mode!=='free'&&travelResolveStop(route.stops.at(-1));
+  if (current) return {sceneId:current.scene.id,x:current.note.x,y:current.note.y};
+}
+
+function retainedTravelPosition(route, sceneId) {
+  if (!sceneId || route.completed) return null;
+  const stored=route.mapFlags?.[sceneId];
+  if (stored?.sceneId===sceneId) return stored;
+  const stop=travelResolveStop(route.stops.findLast(pin=>pin?.sceneId===sceneId));
+  return stop?{sceneId,x:stop.note.x,y:stop.note.y}:null;
+}
+
 function travelPartyPosition() {
   const routes = travelApi()?.travelPlanner?.routes();
-  const route = !game.user.isGM && routes?.find(item=>item.driverId===game.user.id) || routes?.[0] || basicRouteView();
-  const stops = routes ? route?.stops || [] : travelState().stops;
-  const current = travelResolveStop(stops.at(-1));
-  if (route?.mode==='free') {
-    const flag=route.flag, scene=game.scenes.get(flag?.sceneId);
-    const name=current?.entry.name||'', next=travelResolveStop(route.ahead?.[0]||route.final);
-    const atPin=current&&flag&&scene===current.scene&&Math.hypot(flag.x-current.note.x,flag.y-current.note.y)<=0.5;
-    const description=atPin?name:name&&next&&next.entry.name!==name?`Between ${name} and ${next.entry.name}`:name?`On the road from ${name}`:'On the road';
-    const canFocus=Boolean(flag&&travelCanOpenScene(scene)&&[flag.x,flag.y].every(Number.isFinite));
-    return {configured:Boolean(flag||stops.length),name,id:current?.entry.id||'',description:canFocus?description:name,canFocus,scene,point:flag&&{x:flag.x,y:flag.y},free:true};
+  const live=(routes??[basicRouteView()]).filter(route=>!route.completed);
+  const automatic=(!game.user.isGM&&live.find(item=>item.driverId===game.user.id))||live[0];
+  const primary=primaryTravelScene();
+  const active=primary&&live.find(route=>travelRoutePosition(route)?.sceneId===primary);
+  const route=primary?active||live.find(route=>retainedTravelPosition(route,primary)):automatic;
+  const retained=Boolean(primary&&!active&&route);
+  const flag=route&&(retained?retainedTravelPosition(route,primary):travelRoutePosition(route));
+  const free=route?.mode==='free';
+  const scene=game.scenes.get(flag?.sceneId);
+  const point=flag&&{x:flag.x,y:flag.y};
+  const canFocus=Boolean(point&&travelCanOpenScene(scene)&&[point.x,point.y].every(Number.isFinite));
+  const configured=Boolean(primary||flag||route?.stops.length);
+  if (!canFocus) return {configured,name:'',id:'',description:'',canFocus};
+
+  const viewers=game.user.isGM?game.users.contents.filter(user=>!user.isGM):[game.user];
+  const known=pin=>travelKnownMarker(pin,viewers);
+  const markers=Array.from(scene.notes?.values()||[], note=>known({sceneId:scene.id,noteId:note.id})).filter(Boolean);
+  let at=nearestTravelMarkerAtPoint(markers,point);
+  if (!at&&game.user.isGM) {
+    // A GM can see where the flag really is even before the pin is shared.
+    const local=Array.from(scene.notes?.values()||[],note=>{
+      if (!travelIsPlaceMarker(note)||!travelMarkerContains(note,point)||(note.pageId&&!note.page&&!note.text)) return null;
+      const name=String(note.text||note.page?.name||note.entry?.name||'').trim();
+      return name?{scene,note,name,id:note.entry?.id||''}:null;
+    }).filter(Boolean);
+    at=nearestTravelMarkerAtPoint(local,point);
   }
-  const cursor = route?.cursor;
-  const between = current && cursor?.sceneId===current.scene.id && [cursor.x,cursor.y].every(Number.isFinite) &&
-    Math.hypot(cursor.x-current.note.x,cursor.y-current.note.y)>0.5;
-  const next = between ? travelResolveStop(route.ahead?.[0]) : null;
-  const name = current?.entry.name || "";
-  const description = between ? (next && next.scene.id===current.scene.id && next.entry.name!==name ?
-    `Between ${name} and ${next.entry.name}` : `On the road from ${name}`) : name;
-  const point = between ? {x:cursor.x,y:cursor.y} : current && {x:current.note.x,y:current.note.y};
-  const canFocus = Boolean(point && [point.x,point.y].every(Number.isFinite));
-  return {configured: Boolean(stops.length),name,id:current?.entry.id || "",description,canFocus,scene:current?.scene,point};
+  const anonymous=at&&mapPlaceNameUnknown(at.note,at.name);
+  const name=anonymous?mapPlaceKinds[mapPlaceKind(at.note)].anonymous:at?.name||'';
+  const status=at?(anonymous?`At an ${name.toLowerCase()}`:`At ${name}`):retained?'Last position on the world map':'On the road';
+  return {configured,name,id:anonymous?'':at?.id||'',description:status,status,canFocus,scene,point,free};
 }
 
 function travelLocationInfo() {
-  const {configured,name,id,description,canFocus}=travelPartyPosition();
-  return {configured,name,id,description,canFocus};
+  const {configured,name,id,description,status,canFocus}=travelPartyPosition();
+  return {configured,name,id,description,status,canFocus};
 }
 
 async function focusPartyLocation() {
@@ -219,20 +308,24 @@ function pulseGoal(graphic, point, radius) {
   ticker.add(tick);
 }
 
-function drawFlag(graphic, point, color=0x21734b, overlap=0) {
+function travelFlagScale() {
+  const percent=game.settings.get(TRAVEL_MODULE,TRAVEL_FLAG_SIZE);
+  return (typeof percent==='number'&&percent>=80&&percent<=200?percent:DEFAULT_FLAG_SIZE)/100;
+}
+
+function drawFlag(graphic, point, color=0x21734b, overlap=0, scale=travelFlagScale()) {
   const {x,y} = point;
-  const lean = overlap===0 ? 0 : (overlap%2 ? 1 : -1) * Math.ceil(overlap/2) * 10;
-  const pole = x+lean, top = y-36, fly = overlap%2 ? -1 : 1;
-  graphic.lineStyle(5,0x212522,1).moveTo(x,y).lineTo(pole,top);
-  graphic.lineStyle(2,0xf1dbad,1).moveTo(x,y).lineTo(pole,top);
-  graphic.lineStyle(3,0x212522,1).beginFill(color,1).moveTo(pole,top+2)
-    .lineTo(pole+fly*9,top+3).lineTo(pole+fly*18,top+6).lineTo(pole+fly*29,top+3)
-    .lineTo(pole+fly*22,top+12).lineTo(pole+fly*29,top+21).lineTo(pole+fly*18,top+19)
-    .lineTo(pole+fly*9,top+17).lineTo(pole,top+19).closePath();
+  const lean = overlap===0 ? 0 : (overlap%2 ? 1 : -1) * Math.ceil(overlap/2) * 10 * scale;
+  const pole = x+lean, top = y-36*scale, fly = overlap%2 ? -1 : 1;
+  const banner=(points)=>points.map(([dx,dy])=>({x:pole+fly*dx*scale,y:top+dy*scale}));
+  graphic.lineStyle(5*scale,0x212522,1).moveTo(x,y).lineTo(pole,top);
+  graphic.lineStyle(2*scale,0xf1dbad,1).moveTo(x,y).lineTo(pole,top);
+  graphic.lineStyle(3*scale,0x212522,1).beginFill(color,1);
+  strokePath(graphic,banner([[0,2],[9,3],[18,6],[29,3],[22,12],[29,21],[18,19],[9,17],[0,19]]));
+  graphic.closePath();
   graphic.endFill();
-  graphic.lineStyle(1.5,0xe9ba61,1);
-  strokePath(graphic,[{x:pole,y:top+3},{x:pole+fly*9,y:top+4},{x:pole+fly*18,y:top+7},{x:pole+fly*27,y:top+5},
-    {x:pole+fly*21,y:top+12},{x:pole+fly*27,y:top+20},{x:pole+fly*18,y:top+18},{x:pole+fly*9,y:top+16},{x:pole,y:top+18}]);
+  graphic.lineStyle(1.5*scale,0xe9ba61,1);
+  strokePath(graphic,banner([[0,3],[9,4],[18,7],[27,5],[21,12],[27,20],[18,18],[9,16],[0,18]]));
 }
 
 function flagForeground() {
@@ -258,18 +351,20 @@ function travelDraw() {
       (group.goalPoint?.sceneId===canvas.scene.id?group.goalPoint:null):visibleMapPin(group.final),
     flag:group.flag?.sceneId===canvas.scene.id?group.flag:null,goalArea:group.goalArea?.sceneId===canvas.scene.id?group.goalArea:null,mode:group.mode,
     cursor:group.cursor?.sceneId===canvas.scene.id?group.cursor:null,leg:group.leg?.sceneId===canvas.scene.id?group.leg:null,
+    retained:travelRoutePosition(group)?.sceneId!==canvas.scene.id?retainedTravelPosition(group,canvas.scene.id):null,
     trail:(group.trail||[]).filter(row=>row.sceneId===canvas.scene.id&&(group.mode==='free'||visibleMapPin(row.from)&&(!row.to||visibleMapPin(row.to))))
       .map(row=>({...row,markColor:(group.completed||row.completed)?markColors[`leg:${row.id}`]:undefined})),
     completed:group.completed,moving:group.moving,breaks:group.breaks||[],markColor:markColors[group.markKey]}));
   const showPath = game.user.isGM || !canvas.scene.tokenVision;
   const pinStamp = note => note && [note.id,note.x,note.y,note.iconSize];
-  const stamp = JSON.stringify([canvas.scene.id,showPath,paths.map(({points,ahead,final,cursor,leg,trail,completed,moving,breaks,mode,flag,goalArea,markColor})=>
-    [points.map(pinStamp),ahead.map(pinStamp),pinStamp(final),cursor,leg,trail.map(row=>[row.id,row.completed,row.markColor]),completed,moving,breaks,mode,flag,goalArea,markColor])]);
+  const flagScale=travelFlagScale();
+  const stamp = JSON.stringify([canvas.scene.id,showPath,flagScale,paths.map(({points,ahead,final,cursor,leg,trail,completed,moving,breaks,mode,flag,goalArea,markColor,retained})=>
+    [points.map(pinStamp),ahead.map(pinStamp),pinStamp(final),cursor,leg,trail.map(row=>[row.id,row.completed,row.markColor]),completed,moving,breaks,mode,flag,goalArea,markColor,retained])]);
   if (stamp===travelOverlayStamp && travelOverlay?.parent===canvas.interface && !travelOverlay.destroyed &&
       (!travelFlags || (travelFlags.parent===flagForeground() && !travelFlags.destroyed))) return;
   travelClearOverlay();
   travelOverlayStamp = stamp;
-  if (!paths.some(({points,ahead,trail,flag,goalArea,final})=>points.some(Boolean)||ahead.some(Boolean)||trail.length||flag||goalArea||final)) return;
+  if (!paths.some(({points,ahead,trail,flag,goalArea,final,retained})=>points.some(Boolean)||ahead.some(Boolean)||trail.length||flag||goalArea||final||retained)) return;
 
   const graphic = new PIXI.Graphics();
   graphic.eventMode = "none";
@@ -277,9 +372,10 @@ function travelDraw() {
   const colors = [0x21734b,0x565991,0x9f543e,0x34748d];
   const drawOrder = [...paths.keys()].sort((a,b)=>Number(Boolean(paths[b].completed))-Number(Boolean(paths[a].completed)));
   for (const index of drawOrder) {
-    const {points,ahead,final,cursor,leg,trail,completed,moving,breaks,mode,flag,goalArea,markColor} = paths[index];
+    const {points,ahead,final,cursor,leg,trail,completed,moving,breaks,mode,flag,goalArea,markColor,retained} = paths[index];
     const color = colors[index % colors.length];
-    const last = points.at(-1), current=mode==='free'?flag:!showPath&&!canvas.visibility?.testVisibility(cursor||last||{x:0,y:0},{tolerance:0}) ? null : cursor||last;
+    const last = points.at(-1), local=cursor||last||retained;
+    const current=mode==='free'?flag||retained:!showPath&&!canvas.visibility?.testVisibility(local||{x:0,y:0},{tolerance:0}) ? null : local;
     const confirmedColor=markColor??(completed?0x9b9b9b:0x67d57c), confirmedOpacity=markColor?0.75:completed?0.46:0.95;
     if(mode==='free') {
       for (const segment of trail) {
@@ -289,7 +385,7 @@ function travelDraw() {
       }
       if (game.user.isGM) {
         if (leg) drawDashes(graphic,leg.points,2,0xb8b8ad,0.74);
-        const guide=[leg?.points.at(-1)||current,...(leg?ahead.slice(1):ahead),final];
+        const guide=[leg?.points.at(-1)||(retained?null:current),...(leg?ahead.slice(1):ahead),final];
         for (let i=1;i<guide.length;i++) {
           if (guide[i-1]&&guide[i]) drawDashes(graphic,[guide[i-1],guide[i]],2,0xb8b8ad,0.74);
         }
@@ -306,7 +402,7 @@ function travelDraw() {
       }
       for(const segment of trail) drawDashes(graphic,segment.points,4,markColor??segment.markColor??confirmedColor,segment.markColor?0.75:confirmedOpacity);
       const first=ahead[0];
-      let known=current&&first ? leg ? sliceTravelPath(leg.points,leg.distance||0,pathLength(leg.points)) : [current,first] : [];
+      let known=current&&!retained&&first ? leg ? sliceTravelPath(leg.points,leg.distance||0,pathLength(leg.points)) : [current,first] : [];
       if(known.length){
         const gap=ahead.indexOf(null);
         known.push(...ahead.slice(1,gap<0?ahead.length:gap));
@@ -323,11 +419,11 @@ function travelDraw() {
     if (final && mode!=='free') graphic.lineStyle(2,0xbdbdbd,0.9).drawCircle(final.x,final.y,(final.iconSize||40)/2+6);
     if (current && !completed) {
       const overlap = paths.slice(0,index).filter(path=>{
-        const point=path.flag||path.cursor||path.points.at(-1);
+        const point=path.flag||path.cursor||path.points.at(-1)||path.retained;
         return !path.completed&&point?.x===current.x&&point?.y===current.y;
       }).length;
       travelFlags ??= createFlagGraphic();
-      drawFlag(travelFlags,current,color,overlap);
+      drawFlag(travelFlags,current,color,overlap,flagScale);
     }
   }
 }
@@ -350,7 +446,10 @@ async function travelWrite(result, owner, worldId, original) {
   const shared = game.settings.get(TRAVEL_MODULE, TRAVEL_SETTING);
   let previousArrival = null;
   if (result.undo) {
-    if (matchesBasicUndo(shared.previousArrival,original)) Object.assign(next,{basicWaypointReached:false},shared.previousArrival.state);
+    if (matchesBasicUndo(shared.previousArrival,original)) {
+      delete next.basicMapFlags;
+      Object.assign(next,{basicWaypointReached:false},shared.previousArrival.state);
+    }
     else if (result.requireSnapshot) throw Error("There is no travel change to undo.");
     else next.stops = state.stops.slice(0, -1);
   }
@@ -369,6 +468,9 @@ async function travelWrite(result, owner, worldId, original) {
       }
     } else {
       if (!samePin(last, pin)) next.stops = [...state.stops, pin];
+      if (state.basicFlag && state.basicFlag.sceneId!==pin.sceneId) {
+        next.basicMapFlags={...state.basicMapFlags,[state.basicFlag.sceneId]:state.basicFlag};
+      }
       next.basicFlag = planner?.canShareScene?.(target.scene.id) ? {x:target.note.x,y:target.note.y,sceneId:target.scene.id} : null;
       if (state.basicWaypointReached && !samePin(last,pin)) {
         next.basicTrail=state.basicTrail.map(row=>({...row,completed:true}));
@@ -388,9 +490,35 @@ async function travelWrite(result, owner, worldId, original) {
       sceneId:result.sceneId||(result.cancelDestination?state.destination:next.stops.at(-1))?.sceneId};
   }
   travelSaving = true;
-  try { await game.settings.set(TRAVEL_MODULE, TRAVEL_SETTING, {...shared,...next,previousArrival}); }
+  try { await game.settings.set(TRAVEL_MODULE, TRAVEL_SETTING, {...shared,...next,basicMapFlags:next.basicMapFlags??null,previousArrival}); }
   finally { travelSaving = false; }
   if(previousArrival?.kind==='stop')offerMarkerScenes(next.stops.at(-1));
+}
+
+async function choosePrimaryTravelMap() {
+  if (!game.user.isGM) return;
+  const owner=game.user.id, world=game.world.id, previous=primaryTravelScene();
+  const options=game.scenes.contents.map(scene=>`<option value="${travelEsc(scene.id)}" ${scene.id===previous?'selected':''}>${travelEsc(scene.name)}</option>`).join('');
+  const selection=await foundry.applications.api.DialogV2.prompt({
+    window:{title:'Primary world map'},rejectClose:false,
+    content:`<label>Map used by Party Location<select name="primaryWorldMap"><option value="">Automatic · current party flag</option>${options}</select></label><p>Home follows the flag on this scene. Give players access to the scene so they can open it from Home.</p>`,
+    ok:{label:'Save world map',callback:(_event,button)=>button.form.elements.primaryWorldMap.value}
+  });
+  if (typeof selection!=='string'||!game.user.isGM||game.user.id!==owner||game.world.id!==world||primaryTravelScene()!==previous) return;
+  if (selection&&!game.scenes.has(selection)) throw Error('This scene is no longer available.');
+  if (selection!==previous) await game.settings.set(TRAVEL_MODULE,TRAVEL_WORLD_MAP,selection);
+}
+
+async function editTravelFlagSize() {
+  if (!game.user.isGM) return;
+  const owner=game.user.id,world=game.world.id,previous=travelFlagScale();
+  const size=await foundry.applications.api.DialogV2.prompt({
+    window:{title:'Party flag size'},rejectClose:false,
+    content:`<label>Flag size (%)<input type="number" name="flagSize" value="${Math.round(previous*100)}" min="80" max="200" step="1" required></label>`,
+    ok:{label:'Save flag size',callback:(_event,button)=>button.form.elements.flagSize.valueAsNumber}
+  });
+  if (!game.user.isGM||game.user.id!==owner||game.world.id!==world||travelFlagScale()!==previous) return;
+  if (Number.isInteger(size)&&size>=80&&size<=200&&size!==Math.round(previous*100)) await game.settings.set(TRAVEL_MODULE,TRAVEL_FLAG_SIZE,size);
 }
 
 async function travelOpen(entryId, {positionOnly=false}={}) {
@@ -425,9 +553,10 @@ async function travelOpen(entryId, {positionOnly=false}={}) {
   if(positionOnly){
     const result=await foundry.applications.api.DialogV2.wait({
       window:{title:"Change party location"},position:{width:550},rejectClose:false,
-      buttons:places.length?[closeButton,moveButton]:[closeButton],
+      buttons:[closeButton,{action:'primary-map',label:'Primary world map…',callback:()=>({primaryMap:true})},...(places.length?[moveButton]:[])],
       content:locationPicker
     });
+    if(result?.primaryMap) return choosePrimaryTravelMap();
     if(result)await travelWrite(result,owner,worldId,JSON.stringify(state));
     return;
   }
@@ -503,6 +632,7 @@ async function placeMapMarker(point, action) {
       const {NONE, OBSERVER} = CONST.DOCUMENT_OWNERSHIP_LEVELS;
       createdEntry = entry = await JournalEntry.create({name: result.name, ownership: {default: result.sharePlace ? OBSERVER : NONE},
         flags: {[TRAVEL_MODULE]: {type: "world", worldProfile: {category: "location"}}}});
+      if (!createdEntry) return;
     }
     markerScene(point, owner);
     [note] = await scene.createEmbeddedDocuments("Note", [{entryId: entry.id, x: Math.round(point.x), y: Math.round(point.y), texture:{src:MAP_ART+"map-location.svg"},
@@ -538,6 +668,7 @@ async function placeMapNote(point) {
   const content = `<p>${travelEsc(result.text).replace(/\r?\n/g, "<br>")}</p>`;
   const page = {name:result.name, type:"text", ownership, text:{format:1, content}};
   const journal = await JournalEntry.create({name:result.name, ownership, pages:[page]});
+  if (!journal) return;
   try {
     markerScene(point, owner);
     const [note] = await scene.createEmbeddedDocuments("Note", [{entryId:journal.id, x:Math.round(point.x), y:Math.round(point.y),
@@ -563,7 +694,8 @@ function mapActions(point, noteId) {
     {label:"Place Marker…", run:() => placeMapMarker(point)},
     {label:"Add Waypoint…", run:() => placeMapMarker(point, "addWaypoint")},
     {label:"Set Final Destination…", run:() => placeMapMarker(point, "setDestination")},
-    ...(tools?.actions(point) || []),...draw,...[undo,records].filter(Boolean)
+    ...(tools?.actions(point) || []),...draw,...[undo,records].filter(Boolean),
+    {label:'Primary world map…',run:choosePrimaryTravelMap},{label:'Party flag size…',run:editTravelFlagSize}
   ];
   const scene = markerScene(point, game.user.id);
   const note = scene.notes.get(noteId);
@@ -725,17 +857,23 @@ async function confirmTravelSceneActivation(scene,stillLinked) {
   if (confirmed && game.user.isGM && game.user.id === owner && game.world.id===worldId && stillLinked()) await scene.activate();
 }
 
-Hooks.once("init", () => game.settings.register(TRAVEL_MODULE, TRAVEL_SETTING, {
-  scope:"world", config:false, type:Object, default:{stops:[]},
-  onChange:() => { travelDraw(); Hooks.callAll("adventurersTomePartyTravelChanged"); }
-}));
+function refreshPartyTravel() {
+  Hooks.callAll("adventurersTomePartyTravelChanged");
+  travelDraw();
+}
+
+Hooks.once("init", () => {
+  game.settings.register(TRAVEL_MODULE,TRAVEL_SETTING,{scope:"world",config:false,type:Object,default:{stops:[]},onChange:refreshPartyTravel});
+  game.settings.register(TRAVEL_MODULE,TRAVEL_WORLD_MAP,{scope:"world",config:false,type:String,default:"",onChange:refreshPartyTravel});
+  game.settings.register(TRAVEL_MODULE,TRAVEL_FLAG_SIZE,{scope:"world",config:false,type:Number,default:DEFAULT_FLAG_SIZE,onChange:travelDraw});
+});
 function attachPartyTravel() {
   const api = travelApi();
   if (!api?.canView || api.partyTravel) return;
-  api.partyTravel = Object.freeze({location:travelLocationInfo, mapActions, state:travelState, resolve:travelResolveStop, isLocation:travelIsLocation, isWaypoint:travelIsWaypoint, drawFlag,createFlagGraphic,
-    basicRouteView,basicFlagHandle,moveBasicFlag,basicUndoAction,mapLinkedScenes,openMarkerScenes,offerMarkerScenes,
+  api.partyTravel = Object.freeze({location:travelLocationInfo, mapActions, state:travelState, resolve:travelResolveStop, isLocation:travelIsLocation, isWaypoint:travelIsWaypoint, drawFlag,createFlagGraphic,visibleMarkerName:visibleMapMarkerName,
+    basicRouteView,basicFlagHandle,moveBasicFlag,basicUndoAction,mapLinkedScenes,openMarkerScenes,offerMarkerScenes,flagScale:travelFlagScale,editFlagSize:editTravelFlagSize,
     mapLinkedScene:pin=>mapLinkedScenes(pin)[0]||null,
-    refresh:()=>{travelDraw();Hooks.callAll("adventurersTomePartyTravelChanged");}});
+    refresh:refreshPartyTravel});
   document.addEventListener("click", event => {
     const button = event.target.closest?.("#adventurers-tome-app :is([data-party-location], [data-party-change-location], [data-party-travel], [data-party-edit-scene], [data-party-view-scene], [data-party-activate-scene])");
     if (!button) return;
@@ -754,13 +892,12 @@ function attachPartyTravel() {
 Hooks.once("ready", attachPartyTravel);
 Hooks.once("adventurersTomeCoreApiReady", attachPartyTravel);
 Hooks.on("adventurersTomeViewPrepared", travelUpdateSceneButtons);
-Hooks.on("canvasReady", travelDraw);
+Hooks.on("canvasReady", refreshPartyTravel);
 Hooks.on("canvasTearDown", travelClearOverlay);
 Hooks.on("sightRefresh", () => { if (!game.user.isGM && canvas.scene?.tokenVision) travelDraw(); });
-for (const hook of ["createNote", "updateNote", "deleteNote", "updateJournalEntry", "deleteJournalEntry", "updateJournalEntryPage", "updateScene"]) {
+for (const hook of ["createNote", "updateNote", "deleteNote", "updateJournalEntry", "deleteJournalEntry", "updateJournalEntryPage", "updateScene", "deleteScene"]) {
   Hooks.on(hook, () => {
-    travelDraw();
+    refreshPartyTravel();
     travelUpdateSceneButtons();
-    if (["updateNote", "deleteNote", "updateJournalEntry", "deleteJournalEntry", "updateJournalEntryPage", "updateScene"].includes(hook)) Hooks.callAll("adventurersTomePartyTravelChanged");
   });
 }

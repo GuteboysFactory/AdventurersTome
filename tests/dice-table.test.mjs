@@ -1,6 +1,7 @@
 import {test} from "node:test";
 import assert from "node:assert/strict";
 import {readFileSync} from "node:fs";
+import {runInNewContext} from "node:vm";
 import {D6_MODELS, DICE_MATERIALS, activeTiming, buildTrajectories, createTiming, diceFromRolls, dieDesign, resolveDiceTokenVoice, visibleRoll} from "../scripts/dice-table-core.mjs";
 import {diceMeshParts, layoutDiceMesh} from "../scripts/dice-table-meshes.mjs";
 import {readDicePool} from "../scripts/dice-table-pool.mjs";
@@ -51,39 +52,66 @@ test("Genesys reads the actual face numbers from native chat cards", () => {
 });
 
 test("Genesys sends public pools through the native API and blind results through Foundry privacy", async () => {
-  let mode = "publicroll";
-  let rollCount = 0;
   const result = {
     succeeded: false,
     net: {success: 0, failure: 0, advantage: 0, threat: 0, triumph: 0, despair: 1},
     dice: [{type: "challenge", faceIndex: 11, symbols: {despair: 1}}]
   };
-  const adapter = genesysPoolAdapter({
-    faces: genesysFaces,
-    rollToChat: counts => ({counts}),
-    roll() { rollCount++; return result; }
-  }, {
-    chat: {
-      getSpeaker: () => ({alias: "Test"}),
-      applyRollMode: (data, mode) => ({...data, whisper: ["gm"], blind: mode === "blindroll"}),
-      create: data => data
-    },
-    rollMode: () => mode,
-    blindRoll: async () => ({toJSON: () => ({formula: "0"})}),
-    localize: key => key
-  });
   const pool = [{id: "challenge", count: 1}];
-  assert.equal(adapter.dice.length, 6);
-  assert.deepEqual(await adapter.roll(pool), {counts: {challenge: 1}});
-  assert.equal(rollCount, 0);
-  mode = "blindroll";
-  const message = await adapter.roll(pool);
-  assert.equal(rollCount, 1);
-  assert.deepEqual(message.whisper, ["gm"]);
-  assert.equal(message.blind, true);
-  assert.deepEqual(message.rolls, [{formula: "0"}]);
-  assert.match(message.content, /Challenge<\/strong> #12: despair ×1/);
-  assert.equal(message.flags, undefined);
+  for (const modern of [false, true]) {
+    const suffix = modern ? "" : "roll";
+    let mode = `public${suffix}`;
+    let rollCount = 0;
+    let recipients = ["gm"];
+    const chat = {
+      getSpeaker: () => ({alias: "Test"}),
+      applyRollMode() { throw new Error("Unexpected call to the legacy API."); },
+      create: data => data
+    };
+    chat[modern ? "applyMode" : "applyRollMode"] = (data, passedMode) => {
+      assert.equal(passedMode, mode);
+      return {...data, whisper: mode === `self${suffix}` ? ["player"] : recipients, blind: mode === `blind${suffix}`};
+    };
+    const adapter = genesysPoolAdapter({
+      faces: genesysFaces,
+      rollToChat: counts => ({counts}),
+      roll() { rollCount++; return result; }
+    }, {
+      chat,
+      settings: {get(namespace, key) {
+        assert.equal(namespace, "core");
+        assert.equal(key, modern ? "messageMode" : "rollMode");
+        return mode;
+      }},
+      blindRoll: async () => ({toJSON: () => ({formula: "0"})}),
+      localize: key => key
+    });
+    assert.equal(adapter.dice.length, 6);
+    assert.deepEqual(await adapter.roll(pool), {counts: {challenge: 1}});
+    if (modern) {
+      mode = "ic";
+      assert.deepEqual(await adapter.roll(pool), {counts: {challenge: 1}});
+    }
+    assert.equal(rollCount, 0);
+    mode = `blind${suffix}`;
+    const message = await adapter.roll(pool);
+    assert.equal(rollCount, 1);
+    assert.deepEqual(message.whisper, ["gm"]);
+    assert.equal(message.blind, true);
+    assert.deepEqual(message.rolls, [{formula: "0"}]);
+    assert.match(message.content, /Challenge<\/strong> #12: despair ×1/);
+    assert.equal(message.flags, undefined);
+    for (const [kind, audience] of [["gm", ["gm"]], ["self", ["player"]]]) {
+      mode = `${kind}${suffix}`;
+      const visible = await adapter.roll(pool);
+      assert.deepEqual(visible.whisper, audience);
+      assert.equal(visible.blind, false);
+      assert.equal(visible.rolls, undefined);
+    }
+    recipients = [];
+    mode = `blind${suffix}`;
+    await assert.rejects(adapter.roll(pool), /MissingRecipients/);
+  }
 });
 
 test("the chat pool supports mixed numeric or symbolic types and validates the total", () => {
@@ -238,6 +266,67 @@ test("system presets can lock color and ink while ordinary dice use client prefe
   assert.deepEqual(dieDesign(abilityDie, {color: "#ff0000", ink: "#0000ff"}, {
     color: "#4fa432", ink: "#ffffff", lockColor: true, lockInk: true, label: "◆"
   }), {material: "steel", label: "◆", color: "#4fa432", ink: "#ffffff", shape: "d8"});
+});
+
+test("dice audio prefetches at startup and plays the first roll after trusted input", async () => {
+  const handlers = new Map();
+  const activation = {isActive: false};
+  const fetched = [];
+  const played = [];
+  let contexts = 0;
+  let decoded = 0;
+  let sound = false;
+  const node = () => ({connect: target => target});
+  const audioCode = readFileSync(new URL("../scripts/dice-table-audio.mjs", import.meta.url), "utf8")
+    .replace(/^export /gm, "");
+  const audio = runInNewContext(`${audioCode}\n({initializeDiceAudio, primeVoices, contactAudio})`, {
+    performance: {now: () => 0},
+    navigator: {userActivation: activation},
+    window: {addEventListener(name, handler) { handlers.set(name, handler); }},
+    game: {settings: {get: (_id, key) => key === "diceSound" ? sound : undefined}},
+    foundry: {utils: {getRoute: file => file}},
+    async fetch(file) {
+      fetched.push(file);
+      return {ok: true, arrayBuffer: async () => file};
+    },
+    AudioContext: class {
+      state = "suspended";
+      constructor() { contexts++; }
+      async resume() { this.state = "running"; }
+      async decodeAudioData(file) { decoded++; return {file, duration: 2}; }
+      createBufferSource() {
+        return {...node(), playbackRate: {}, start() { played.push(this.buffer.file); }};
+      }
+      createGain() { return {...node(), gain: {}}; }
+      createStereoPanner() { return {...node(), pan: {}}; }
+    }
+  });
+
+  audio.initializeDiceAudio();
+  audio.primeVoices("male");
+  await new Promise(setImmediate);
+  assert.equal(fetched.length, 5);
+  assert.equal(contexts, 0);
+  assert.equal(decoded, 0);
+
+  const pointer = handlers.get("pointerup");
+  activation.isActive = true;
+  pointer({isTrusted: true});
+  sound = true;
+  pointer({isTrusted: false});
+  activation.isActive = false;
+  pointer({isTrusted: true});
+  assert.equal(contexts, 0);
+
+  activation.isActive = true;
+  pointer({isTrusted: true});
+  const roll = audio.contactAudio({sound: true}, () => .5);
+  roll({kind: "table", index: 0, power: 1}, 1);
+  await new Promise(setImmediate);
+  assert.equal(contexts, 1);
+  assert.equal(decoded, 5);
+  assert.deepEqual(played, ["modules/adventurers-tome/assets/dice/roll-2.wav"]);
+  assert.equal(fetched.length, 5);
 });
 
 test("the packaged sound banks have 30 table contacts and three token contacts", () => {

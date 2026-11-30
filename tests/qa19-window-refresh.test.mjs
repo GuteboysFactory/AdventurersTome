@@ -6,6 +6,33 @@ import {webcrypto} from 'node:crypto';
 import {world} from './helpers/tome-world.mjs';
 const read=name=>fs.readFileSync(new URL(`../scripts/${name}`,import.meta.url),'utf8');
 
+test('campaign index skips retired template settings on v14 and still reads them on v13',async()=>{
+  const templateKeys=['core.gridTemplates','core.coneTemplateType'];
+  const currentKey='realm-guard.rulesProfile';
+  for(const generation of [13,14]){
+    const w=world('',false),reads=new Set();
+    w.game.release={generation};
+    w.game.settings.settings=new Map([...templateKeys,currentKey].map(key=>[key,{scope:'world'}]));
+    w.game.settings.get=(namespace,key)=>{
+      const fullKey=`${namespace}.${key}`;
+      reads.add(fullKey);
+      if(generation===14&&templateKeys.includes(fullKey))throw Error(`Deprecated setting read: ${fullKey}`);
+      return w.storage.get(key);
+    };
+    Object.assign(w.context,{structuredClone,crypto:webcrypto,TextEncoder,performance,setTimeout,clearTimeout,URL});
+    w.context.document.querySelectorAll=()=>[];
+    vm.runInContext(`{${read('campaign-index.js').replace('import.meta.url',JSON.stringify('http://localhost/scripts/campaign-index.js'))}}`,w.context);
+    const index=w.context.AdventurersTomeIndex;
+    await index.drain();
+    assert.equal(index.status().lastError,'');
+    assert.equal(index.status().queued,false);
+    assert.ok(reads.has(currentKey));
+    for(const key of templateKeys)assert.equal(reads.has(key),generation===13,key);
+    w.context.Hooks.callAll('updateSetting',{key:templateKeys[0]});
+    assert.equal(index.status().queued,generation===13);
+  }
+});
+
 test('window and private settings never queue analysis; campaign and system rules still do',async()=>{
   const w=world('',false);
   Object.assign(w.context,{structuredClone,crypto:webcrypto,TextEncoder,performance,setTimeout,clearTimeout,URL});

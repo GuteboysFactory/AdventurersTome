@@ -5,31 +5,36 @@ const banks = new Map();
 let localContext;
 let unlockRegistered = false;
 
-function audioContext() {
-  return localContext ??= new AudioContext();
-}
-
 export function initializeDiceAudio() {
   if (unlockRegistered || !globalThis.AudioContext) return;
   unlockRegistered = true;
-  const unlock = () => {
-    if (!game.settings.get(ID, "diceSound")) return;
-    void audioContext().resume().catch(() => {});
+  const unlock = event => {
+    if (!event.isTrusted || globalThis.navigator?.userActivation?.isActive === false ||
+        !game.settings.get(ID, "diceSound")) return;
+    if (!localContext) {
+      localContext = new AudioContext();
+      for (const file of banks.keys()) void loadBank(file);
+    }
+    if (localContext.state !== "running") void localContext.resume().catch(() => {});
   };
-  window.addEventListener("pointerdown", unlock, {passive: true});
-  window.addEventListener("keydown", unlock, {passive: true});
+  window.addEventListener("pointerup", unlock, {capture: true, passive: true});
+  window.addEventListener("keydown", unlock, {capture: true, passive: true});
   for (const recording of recordings) void loadBank(directory + recording);
   void loadBank(directory + "token.wav");
 }
 
 function loadBank(file) {
   if (!globalThis.AudioContext) return Promise.resolve(null);
-  if (!banks.has(file)) {
+  let bank = banks.get(file);
+  if (!bank) {
     const route = /^(https?:\/\/|\/)/i.test(file) ? file : foundry.utils.getRoute(file);
-    banks.set(file, fetch(route).then(response => response.ok ? response.arrayBuffer() : null)
-      .then(bytes => bytes && audioContext().decodeAudioData(bytes)).catch(() => null));
+    bank = {bytes: fetch(route).then(response => response.ok ? response.arrayBuffer() : null).catch(() => null)};
+    banks.set(file, bank);
   }
-  return banks.get(file);
+  // Prefetch file bytes at startup and decode only once the browser has accepted input.
+  const context = localContext;
+  if (!context) return Promise.resolve(null);
+  return bank.decoded ??= bank.bytes.then(bytes => bytes && context.decodeAudioData(bytes)).catch(() => null);
 }
 
 function play(file, gain, {offset = 0, duration, rate = 1, pan = 0} = {}) {

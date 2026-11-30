@@ -61,7 +61,7 @@ export function readGenesysDice(content, ownerDocument = globalThis.document) {
   return normalizeDice(rows);
 }
 
-export function genesysPoolAdapter(dice, {chat, rollMode, localize, blindRoll}) {
+export function genesysPoolAdapter(dice, {chat, settings, localize, blindRoll}) {
   if (!genesysFaceLabels(dice?.faces) || typeof dice.roll !== "function" || typeof dice.rollToChat !== "function") return null;
   return {
     dice: Object.entries(diceStyles).map(([id, {label, symbol, color, faces}]) => ({
@@ -69,8 +69,10 @@ export function genesysPoolAdapter(dice, {chat, rollMode, localize, blindRoll}) 
     })),
     async roll(pool) {
       const counts = Object.fromEntries(pool.map(({id, count}) => [id, count]));
-      const mode = rollMode() ?? "publicroll";
-      if (mode === "publicroll") return dice.rollToChat(counts);
+      const hasMessageMode = typeof chat.applyMode === "function";
+      const publicMode = hasMessageMode ? "public" : "publicroll";
+      const mode = settings.get("core", hasMessageMode ? "messageMode" : "rollMode") ?? publicMode;
+      if (mode === publicMode || (hasMessageMode && mode === "ic")) return dice.rollToChat(counts);
       // The system's free-roll publisher currently creates public messages.
       const result = dice.roll(counts);
       const totals = Object.keys(symbols).map(key =>
@@ -83,8 +85,9 @@ export function genesysPoolAdapter(dice, {chat, rollMode, localize, blindRoll}) 
         <div class="genesys-chat-result-grid">${totals}</div>
         <details><summary>${localize("RolledFaces")}</summary><ol>${rows}</ol></details>
       </section>`;
-      const data = chat.applyRollMode({speaker: chat.getSpeaker(), content}, mode);
-      if (!data.whisper.length) throw new Error(localize("MissingRecipients"));
+      const message = {speaker: chat.getSpeaker(), content};
+      const data = hasMessageMode ? chat.applyMode(message, mode) : chat.applyRollMode(message, mode);
+      if (!data.whisper?.length) throw new Error(localize("MissingRecipients"));
       // An ordinary Foundry whisper is visible to its author, even with blind set.
       // A deterministic Roll lets Foundry hide the full card from non-recipients.
       if (data.blind) data.rolls = [(await blindRoll()).toJSON()];

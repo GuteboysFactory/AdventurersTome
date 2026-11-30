@@ -11,7 +11,7 @@ function setup() {
   const offline = {id: 'offline'};
   const contents = [gm, player, offline];
   const visibleTo = new Set([gm, player]);
-  const messages = [], warnings = [];
+  const messages = [], warnings = [], opened = [];
   const documents = new Map();
   const hooks = new Map();
   const packs = new Map();
@@ -25,6 +25,8 @@ function setup() {
   };
   const api = {
     resolveEntry: (key) => key === 'quest:qa' ? entry : null,
+    refForDocument: (uuid) => uuid === entry.uuid ? 'quest:qa' : '',
+    openRef: async (refKey) => { opened.push(refKey); return visibleTo.has(context.game.user); },
     canView: (document, user) => document === entry && visibleTo.has(user)
   };
   documents.set(entry.uuid,entry);
@@ -38,7 +40,7 @@ function setup() {
     ui: {notifications: {warn: (message) => warnings.push(message)}}
   });
   vm.runInContext(source, context);
-  return {post: context.atusCreateChat, player, offline, visibleTo, messages, warnings, hooks, packs, entry, documents};
+  return {post: context.atusCreateChat, click:context.atusHandleClick, context, player, offline, visibleTo, messages, warnings, opened, hooks, packs, entry, documents};
 }
 
 test('entry links can only be posted publicly if offline users also have access', async () => {
@@ -49,7 +51,8 @@ test('entry links can only be posted publicly if offline users also have access'
   visibleTo.add(offline);
   await post({refKey: 'quest:qa'});
   assert.equal(messages.length, 1);
-  assert.match(messages[0].content, /data-uuid="JournalEntry.qa"/);
+  assert.match(messages[0].content, /data-atus-open-entry="quest:qa"/);
+  assert.doesNotMatch(messages[0].content, /data-link/);
   assert.doesNotMatch(messages[0].content, /Private fixture/);
   assert.equal(messages[0].whisper, undefined);
 });
@@ -64,6 +67,8 @@ test('native links work with Tome closed and recheck compendium permissions', as
   packs.set(entry.pack,{testUserPermission:()=>true});
   await post(payload,[player.id]);
   assert.equal(messages.length,1);
+  assert.match(messages[0].content,/data-atus-native-share/);
+  assert.match(messages[0].content,/data-uuid="JournalEntry.qa"/);
   const options=[];
   hooks.get('getJournalEntryContextOptions')({},options);
   hooks.get('getJournalEntryContextOptions')({},options);
@@ -98,4 +103,36 @@ test('an excerpt is sent in place of the link only when the recipient can read e
   documents.delete(page.uuid);
   await post(payload,[player.id]);
   assert.equal(messages.length,1);
+});
+
+test('chat routes Tome entries and older shared journals through Tome while native sheet links keep their click', async () => {
+  const {click,context,player,visibleTo,opened,warnings,entry}=setup();
+  const eventFor = ({ref,uuid,native=false,shared=true}) => ({
+    target: {closest(selector) {
+      if (selector.startsWith('.chat-message ')) return shared ? this : null;
+      if (selector === 'button[data-atus-open-entry]') return ref ? {dataset:{atusOpenEntry:ref}} : null;
+      if (selector.includes(':not([data-atus-native-share])')) return uuid && !native ? {dataset:{uuid}} : null;
+      return null;
+    }},
+    preventDefault() { this.prevented=true; },
+    stopPropagation() { this.stopped=true; }
+  });
+  for (const data of [{ref:'quest:qa'},{uuid:entry.uuid}]) {
+    const event=eventFor(data);
+    await click(event);
+    assert.equal(event.prevented,true);
+    assert.equal(event.stopped,true);
+  }
+  for (const data of [{uuid:entry.uuid,native:true},{uuid:'Actor.qa'},{uuid:'Actor.qa.Item.sword'},{uuid:entry.uuid,shared:false}]) {
+    const event=eventFor(data);
+    await click(event);
+    assert.equal(event.prevented,undefined);
+  }
+  assert.deepEqual(opened,['quest:qa','quest:qa']);
+  context.game.user=player;
+  visibleTo.delete(player);
+  const restricted=eventFor({ref:'quest:qa'});
+  await click(restricted);
+  assert.equal(restricted.prevented,true);
+  assert.match(warnings.at(-1),/unavailable in Tome/);
 });

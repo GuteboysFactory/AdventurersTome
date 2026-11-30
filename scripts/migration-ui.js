@@ -68,7 +68,7 @@ import './migration-portraits.js';
     static DEFAULT_OPTIONS={id:'tome-migration-toolkit',classes:['at-migration'],window:{title:'Tome Import & Export',resizable:true},position:{width:950,height:760},actions:{
       prepareTaf:function(){return this.prepareTaf();},analyzeImported:function(){return this.analyzeImported();},restoreGmPrivate:function(){return this.restoreGmPrivate();},
       applyContent:function(){return this.applyContent();},undoContent:function(){return this.undoContent();},clearHistory:function(){return this.clearHistory();},downloadContent:function(){return this.downloadContent();},copyContent:function(){return this.downloadContent(true);},personalImport:function(){return this.personalImport();},personalExport:function(){return this.personalExport();},
-      showImport:function(){return this.switchTab('import');},showExport:function(){return this.switchTab('export');},analyze:function(){return this.analyze();},download:function(){return this.download();},cancel:function(){this.controller?.abort();},loadPackage:function(){return this.loadPackage();},reviewImport:function(){return this.reviewImport();},executeImport:function(){return this.executeImport();},reuseMappings:function(){return this.reuseMappings();},importReady:function(){return this.importReady();},unknownNpc:function(){return this.classifyUnknown('npc');},unknownCharacter:function(){return this.classifyUnknown('character');},toggleMappings:function(){return this.toggleMappings();},editContacts:function(_event,button){this.contactEditSource=button.dataset.contactSource;this.contactEditPinned=true;return this.render({force:true});}
+      showImport:function(){return this.switchTab('import');},showExport:function(){return this.switchTab('export');},analyze:function(){return this.analyze();},download:function(){return this.download();},downloadFullWorld:function(){return this.downloadFullWorld();},cancel:function(){this.controller?.abort();},loadPackage:function(){return this.loadPackage();},reviewImport:function(){return this.reviewImport();},executeImport:function(){return this.executeImport();},reuseMappings:function(){return this.reuseMappings();},importReady:function(){return this.importReady();},unknownNpc:function(){return this.classifyUnknown('npc');},unknownCharacter:function(){return this.classifyUnknown('character');},toggleMappings:function(){return this.toggleMappings();},editContacts:function(_event,button){this.contactEditSource=button.dataset.contactSource;this.contactEditPinned=true;return this.render({force:true});}
     }};
     static PARTS={main:{template:'modules/adventurers-tome/templates/migration.hbs',scrollable:['.at-migration-content']}};
     constructor(...args){super(...args);this.selection={types:['JournalEntry','Scene','Playlist','RollTable','Folder'],packs:[],mediaMode:'include',targetSystem:''};this.busy=false;this.snapshot=null;this.error='';this.exportResult=null;this.exportKind='campaign';this.contentText='';this.contentMode='auto';}
@@ -142,6 +142,24 @@ import './migration-portraits.js';
         if(signal.aborted)throw new DOMException('Cancelled','AbortError');
         this.exportResult=result;
         const link=document.createElement('a'),url=URL.createObjectURL(result.blob);link.href=url;link.download=`tome-migration-${game.world.id.replace(/[^a-z0-9_-]/gi,'_')}.zip`;link.click();setTimeout(()=>URL.revokeObjectURL(url),60000);
+      });
+    }
+    async downloadFullWorld() {
+      return this.run(async signal=>{
+        gm();
+        const url=new URL(foundry.utils.getRoute('tome-world-backup/download'),document.baseURI);
+        if (url.origin!==location.origin) throw Error('The full world backup must come from this Foundry server.');
+        const response=await fetch(url,{method:'HEAD',credentials:'same-origin',cache:'no-store',redirect:'error',signal});
+        if (response.status===401 || response.status===403) throw Error('This Foundry account does not have access to full world backups.');
+        if (!response.ok || response.headers.get('content-type')?.split(';')[0]!=='application/zip') {
+          throw Error('No full world ZIP is available. Ask your server administrator to prepare one and enable the Tome backup download.');
+        }
+        gm();
+        if (signal.aborted) return;
+        const link=document.createElement('a');
+        link.href=url.href;
+        link.download=`${game.world.id}-full-world.zip`;
+        link.click();
       });
     }
     async close(options) {this.controller?.abort();return super.close(options);}

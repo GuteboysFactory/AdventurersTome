@@ -421,6 +421,9 @@ function contextualMatches(candidate, entities) {
       .filter(([uuid]) => Boolean(uuid))
   );
   const grouped = new Map();
+  const assessMatch = game.user?.isGM
+    ? globalThis.ATTestAI.modules.get(MODULE_ID)?.api?.campaignEntityCreation?.assessExistingMatch
+    : null;
 
   for (const sourceEntity of entities) {
     const targetName = normalizeText(sourceEntity?.name);
@@ -428,7 +431,7 @@ function contextualMatches(candidate, entities) {
 
     const exactName = sourceName === targetName;
     const similarity = exactName ? 1 : tokenSimilarity(sourceName, targetName);
-    const precision = globalThis.ATTestAI.modules.get(MODULE_ID)?.api?.campaignEntityCreation?.assessExistingMatch?.({
+    const precision = assessMatch?.({
       text:candidate.text,kind:candidate.kindHint,sourceUuid:candidate.source?.uuid,target:sourceEntity
     });
     if (precision ? !precision.eligible : !exactName && similarity < NAME_SIMILARITY_REVIEW) continue;
