@@ -2585,7 +2585,7 @@ function semanticRelationLabel(value = "") {
 }
 
 function semanticRelationNote(edge, targetEntity) {
-  const attrs = targetEntity?.attributes || {};
+  const attrs = targetEntity ? edge?.attributes?.contact || targetEntity.attributes || {} : {};
   const parts = [
     edge?.status ? semanticRelationLabel(edge.status) : "",
     edge?.origin ? semanticRelationLabel(edge.origin) : "",
@@ -2643,7 +2643,8 @@ function contextualSemanticRelationsForActor(actor) {
       const destination=readableRelationTarget(targetActor,{user:game.user,users:game.users.contents,journals:game.journal.contents,canView:canViewInTome});
       if(!destination)continue;
       const view = destination.document.documentName==='Actor'?actorView(destination.document):worldEntryView(destination.document);
-      target = { ...view, img:view.img || "icons/svg/mystery-man.svg" };
+      const contactName = destination.journalId && !game.user.isGM ? "" : edge?.attributes?.contact?.name;
+      target = { ...view, name:contactName || view.name, img:view.img || "icons/svg/mystery-man.svg" };
       action = destination.action;
       actorId = destination.actorId;
       journalId = destination.journalId;

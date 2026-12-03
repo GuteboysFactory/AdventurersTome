@@ -50,6 +50,9 @@
 .at-tb-options input[type="checkbox"] { flex: 0 0 auto; }
 .at-tb-options details { padding: .5rem; border: 1px solid var(--at-line); border-radius: 4px; }
 .at-tb-options fieldset { min-width: 0; border: 1px solid var(--at-line); border-radius: 4px; padding: .4rem .5rem .6rem; }
+.at-tb-frame-default p { margin: 0; }
+.at-tb-frame-default small { display: block; line-height: 1.4; }
+.at-tb-frame-default .at-tb-pair:has(> :only-child) { grid-template-columns: 1fr; }
 [data-tb-diameter] { display: grid; grid-template-columns: minmax(0,1fr) auto; gap: .4rem; align-items: end; }
 [data-tb-diameter] span { justify-self: end; grid-area: 1 / 1; }
 [data-tb-diameter] input { grid-column: 1; }

@@ -10,6 +10,7 @@ const GENERATED_FACT_SOURCE = "semantic-contact-projection";
 let syncTimer = null;
 let syncing = false;
 let lastSnapshot = null;
+const activeGM = () => game.user?.isGM && game.users.activeGM?.id === game.user.id;
 
 const stats = {
   syncs:0,
@@ -286,10 +287,11 @@ function buildProjectionGroups(snapshot) {
     const sourceUuid = clean(edge?.provenance?.[0]?.sourceUuid || target?.system?.sourceActorUuid || edge?.from?.canonicalUuid);
     const linkedUuid = clean(target?.canonicalUuid || edge?.to?.canonicalUuid);
 
+    const contact = edge.attributes?.contact;
     const current = groups.get(semanticKey) || {
       key:semanticKey,
-      name:clean(target.name),
-      target,
+      name:clean(contact?.name || target.name),
+      target:contact ? { ...target, attributes:contact } : target,
       provider,
       sourceUuid,
       linkedUuid,
@@ -387,14 +389,39 @@ function projectionProfile(group, current = {}, previousProjection = {}) {
   return { profile, generatedSummary:nextSummary };
 }
 
-async function ensureOverview(journal, summary) {
-  if (!journal || (journal.pages?.size ?? 0) > 0) return;
+async function ensureOverview(journal, summary, previousSummary) {
+  if (!journal) return;
   const esc = foundry.utils.escapeHTML;
+  const generated = `<p data-at-contact-summary="true">${esc(summary || "")}</p>`;
+  if ((journal.pages?.size ?? 0) > 0) {
+    if (typeof previousSummary !== "string") return;
+    const pageId = globalThis.ATTestAI.flags(journal).getFlag?.(MODULE_ID, "worldSyncPage");
+    const page = journal.pages.get(pageId);
+    const content = page?.text?.content;
+    if (typeof content !== "string") return;
+
+    // World authoring removes old generic summary markers. Give Contacts their own
+    // generated block and preserve the rest of the page, including any GM edits.
+    const marker = /<(p|h2)\s+data-at-(?:contact|tome)-summary=["']true["']\s*>([^<]*)<\/\1>/i;
+    const marked = content.match(marker);
+    let updated = content;
+    if (!marked && !/data-at-(?:contact|tome)-summary\s*=/i.test(content) && summary && previousSummary !== summary) {
+      updated = generated + content;
+    } else if (marked) {
+      const decoded = new DOMParser().parseFromString(marked[2], "text/html").body.textContent;
+      const normalize = value => value.replace(/\s+/g, " ").trim();
+      if (normalize(decoded) === normalize(previousSummary)) updated = content.replace(marker, () => generated);
+    }
+    if (updated !== content) {
+      await page.update({ "text.content": updated }, { adventurersTomeSemanticProjection:true });
+    }
+    return;
+  }
   const created = await journal.createEmbeddedDocuments("JournalEntryPage", [{
     name:"Overview",
     type:"text",
     text:{
-      content:`<p data-at-tome-summary="true">${esc(summary || "")}</p><p></p>`,
+      content:generated + "<p></p>",
       format:CONST.JOURNAL_ENTRY_PAGE_FORMATS?.HTML ?? 1
     },
     sort:100000
@@ -423,6 +450,7 @@ async function createProjection(group, folder) {
     lastSeenAt:Date.now()
   };
 
+  // The sync already matched this projection by source and person ID.
   const journal = await JournalEntry.create({
     name:group.name || "Unnamed Contact",
     folder:folder.id,
@@ -434,7 +462,7 @@ async function createProjection(group, folder) {
         [PROJECTION_FLAG]:projection
       }
     }
-  });
+  }, { adventurersTomeIdentityChecked:true });
 
   await ensureOverview(journal, profileData.generatedSummary);
   return journal;
@@ -498,9 +526,10 @@ async function updateProjection(journal, group, folder) {
   });
 
   if (before === after) return false;
+  // Keep the old generated text available for retry until the page update succeeds.
+  await ensureOverview(journal, profileData.generatedSummary, previousProjection.generatedSummary);
   update[`flags.${MODULE_ID}.${PROJECTION_FLAG}`].lastSeenAt = Date.now();
   await journal.update(update, { adventurersTomeSemanticProjection:true });
-  await ensureOverview(journal, profileData.generatedSummary);
   return true;
 }
 
@@ -523,6 +552,12 @@ async function sync(options = {}) {
     version:VERSION,
     skipped:true,
     reason:"gm-only"
+  };
+  if (!activeGM()) return {
+    contract:CONTRACT,
+    version:VERSION,
+    skipped:true,
+    reason:"active-gm-only"
   };
   if (syncing) return {
     contract:CONTRACT,
@@ -706,10 +741,14 @@ function attach() {
 }
 
 function scheduleSync(reason = "discovery-updated", delay = 180, { rescan = false } = {}) {
-  if (!game.user?.isGM) return;
+  if (!activeGM()) return;
   window.clearTimeout(syncTimer);
   syncTimer = window.setTimeout(() => {
     syncTimer = null;
+    if (syncing) {
+      scheduleSync(reason, delay, { rescan });
+      return;
+    }
     void sync({ reason, rescan }).catch(() => {});
   }, delay);
 }
@@ -727,6 +766,7 @@ Hooks.on("adventurersTomeCampaignDiscoveryUpdated", () => scheduleSync("discover
 // later campaign-content edit. The runtime viewer gate above still protects
 // players while this asynchronous persistence refresh completes.
 Hooks.on("updateActor", () => scheduleSync("actor-updated", 160));
+Hooks.on("userConnected", () => scheduleSync("gm-presence", 160));
 
 Hooks.on("renderApplicationV2", () => {
   if (globalThis.ATTestAI.modules.get(MODULE_ID)?.api?.contactProjections !== publicApi) attach();

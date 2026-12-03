@@ -110,7 +110,7 @@ Under **Frame animation**, choose **Ember ring** for low flames or **Burning rin
 
 Use **Token size on the map** to set width and height in grid squares for new placements. Check **Resize placed tokens when saving** to resize existing tokens that receive the new artwork.
 
-The GM can use **Save as default** to save the current frame design for the world. **Use world default frame** loads that design in the editor for an existing character. Save the token to apply it.
+In **World frame default**, the GM can use **Save as default** to save the current frame design, including **Fit to token edges** for Circle frames. The section shows whether the saved Circle frame has the option on or off. For a character with a saved frame, use **Use world default frame**, then choose **Save token** to apply it.
 
 The GM can choose **Enable player uploads…** in Token Builder to grant Foundry’s **Upload Files** permission to the Player and Trusted Player roles. Character owners can then open Token Builder from their sheet, select a local picture with **Choose file**, and save. Files are stored in an open folder per player account under the world’s `adventurers-tome/token-art` folder. **Browse images** requires Foundry’s file browser permission.
 

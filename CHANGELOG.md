@@ -1,3 +1,10 @@
+## 2.1.15
+
+- Refresh open character profiles when a Realm Guard contact is edited, relinked, or unlinked. Keep same-name NPCs and each character’s contact details distinct.
+- Refresh the generated Contact Overview while preserving text the GM added.
+- Show the saved Fit to token edges state beside World frame default in Token Builder.
+- See [the 2.1.15 release notes](docs/V2.1.15_STABLE_RELEASE.md).
+
 ## 2.1.14
 
 - Verify Foundry 14.371 while retaining support for 13.351. Adapt map markers, campaign analysis, chat roll modes and dice audio for the supported Foundry versions.

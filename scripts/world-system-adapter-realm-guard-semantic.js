@@ -519,6 +519,12 @@ function atRgEntityDiscovery({ source, user }) {
         visibility:"source",
         authority:"system",
         attributes:{
+          contact:{
+            name:atRgText(person.name),
+            profession:atRgText(person.profession),
+            culture:atRgText(person.people),
+            location:atRgText(person.location)
+          },
           capabilities:Array.from(relationship.capabilities || []).map(atRgText).filter(Boolean),
           effects:Array.from(relationship.effects || []),
           history:Array.from(relationship.history || []).map((entry) => ({

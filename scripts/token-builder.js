@@ -165,6 +165,14 @@ function builderContent(state,portraitMode) {
       </div>
       <div data-tb-diameter><label>Frame diameter <span data-tb-diameter-value>${frame.diameter}%</span><input name="diameter" type="range" min="${MIN_FRAME_DIAMETER}" max="${MAX_FRAME_DIAMETER}" value="${frame.diameter}"></label><button type="button" data-tb-reset-diameter aria-label="Reset frame diameter to 100%">100%</button></div>
       <label class="at-tb-checkbox" data-tb-fit-edges><input type="checkbox" name="fitToEdges"${frame.fitToEdges?' checked':''}> Fit to token edges</label>
+      <fieldset class="at-tb-frame-default"><legend>World frame default</legend>
+        <p data-tb-default-status role="status"></p>
+        <div class="at-tb-pair">
+          <button type="button" data-tb-use-default>Use world default frame</button>
+          ${game.user.isGM?'<button type="button" data-tb-save-default>Save as default</button>':''}
+        </div>
+        <small>${game.user.isGM?'Save as default includes the current Fit to token edges setting. ':''}Load the world default, then choose Save token to apply it to this character.</small>
+      </fieldset>
       <label data-tb-effects>Frame animation<select name="effect">
         ${option('none','None',frame.effect)}
         ${Object.entries(FRAME_EFFECT_GROUPS).map(([label,entries])=>`<optgroup label="${label}">${Object.entries(entries).map(([key,name])=>option(key,name,frame.effect)).join('')}</optgroup>`).join('')}
@@ -181,7 +189,7 @@ function builderContent(state,portraitMode) {
         <label>Width in grid squares<input name="tokenWidth" type="number" step="any" value="${state.gridSize.width}"></label>
         <label>Height in grid squares<input name="tokenHeight" type="number" step="any" value="${state.gridSize.height}"></label>
       </div><label class="at-tb-checkbox"><input name="resizePlaced" type="checkbox"> Resize placed tokens when saving</label></fieldset>
-      <div class="at-tb-pair"><button type="button" data-tb-use-default>Use world default frame</button>${game.user.isGM?'<button type="button" data-tb-save-default>Save as default</button>':''}</div>
+
       <details data-tb-ornaments><summary>Ornaments</summary><div class="at-tb-grid">
         ${Object.entries(FRAME_ORNAMENT_SLOTS).map(([slot,label])=>`<label>${label}<select name="ornament-${slot}">${Object.entries(FRAME_ORNAMENTS)
           .map(([key,text])=>option(key,text,frame.ornaments[slot])).join('')}</select></label>`).join('')}
@@ -423,9 +431,23 @@ async function openTokenBuilder(input,{portrait=false,file}={}) {
     if(!portrait){
       root.querySelector('[data-tb-reset-diameter]').onclick=()=>{controls.diameter.value=100;refresh();};
       const useDefault=root.querySelector('[data-tb-use-default]');
-      useDefault.disabled=!game.settings.get(ID,DEFAULT_FRAME_SETTING);
-      useDefault.onclick=()=>{
+      const defaultStatus=root.querySelector('[data-tb-default-status]');
+      const refreshDefaultStatus=()=>{
         const saved=game.settings.get(ID,DEFAULT_FRAME_SETTING);
+        useDefault.disabled=!saved;
+        if(!saved) {
+          defaultStatus.textContent='No world frame default saved.';
+        } else {
+          const {frame}=normalizeTokenArt({},saved);
+          defaultStatus.textContent=frame.shape==='circle'
+            ? `Fit to token edges is ${frame.fitToEdges?'on':'off'} in the saved default.`
+            : 'Fit to token edges is available for Circle frames.';
+        }
+        return saved;
+      };
+      refreshDefaultStatus();
+      useDefault.onclick=()=>{
+        const saved=refreshDefaultStatus();
         if(!saved)return;
         const {frame}=normalizeTokenArt({},saved);
         controls.fitToEdges.checked=Boolean(frame.fitToEdges);
@@ -447,7 +469,7 @@ async function openTokenBuilder(input,{portrait=false,file}={}) {
         saveDefault.disabled=true;
         try{
           await game.settings.set(ID,DEFAULT_FRAME_SETTING,read().frame);
-          useDefault.disabled=false;
+          refreshDefaultStatus();
           ui.notifications.info('World default frame saved.');
         }catch(failure){ui.notifications.error(failure.message);}
         finally{saveDefault.disabled=false;}

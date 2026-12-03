@@ -155,6 +155,10 @@ test('world frame defaults leave saved and legacy designs intact and do not affe
   assert.equal(tokenArtState(saved,chosen).frame.shape,'oval');
   const legacy={...actor,flags:{'realm-guard':{tokenBuilderFraming:{fit:'contain'}}}};
   assert.equal(tokenArtState(legacy,chosen).frame.shape,'circle');
+  const {frame:fitted}=normalizeTokenArt({}, {shape:'circle',diameter:80,fitToEdges:true});
+  assert.equal(tokenArtState(actor,fitted).frame.fitToEdges,true);
+  assert.equal(tokenArtState(saved,fitted).frame.fitToEdges,undefined);
+  assert.equal(normalizeTokenArt({},fitted).frame.fitToEdges,true);
   assert.deepEqual(tokenGridSize({width:'',height:'3'},actor.prototypeToken),{width:1.5,height:3});
 });
 
