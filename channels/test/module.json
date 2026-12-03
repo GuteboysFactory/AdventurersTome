@@ -2,7 +2,7 @@
   "id": "adventurers-tome",
   "title": "Adventurer’s Tome",
   "description": "Campaign workspace with local Swedish and English analysis, campaign memory, world knowledge and responsive browsing.",
-  "version": "2.1.14",
+  "version": "2.1.15",
   "authors": [
     {
       "name": "Per"
@@ -10,7 +10,7 @@
   ],
   "compatibility": {
     "minimum": "13",
-    "verified": "14.371",
+    "verified": "13.351",
     "maximum": "14"
   },
   "esmodules": [
@@ -231,5 +231,5 @@
     "vendor/compromise-14.17.0.js"
   ],
   "manifest": "https://raw.githubusercontent.com/GuteboysFactory/AdventurersTome/main/channels/gold/module.json",
-  "download": "https://github.com/GuteboysFactory/AdventurersTome/releases/download/2.1.14/adventurers-tome.zip"
+  "download": "https://github.com/GuteboysFactory/AdventurersTome/releases/download/2.1.15/adventurers-tome.zip"
 }
