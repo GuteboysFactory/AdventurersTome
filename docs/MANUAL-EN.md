@@ -1,8 +1,8 @@
 # Adventurer’s Tome user manual
 
-[Svenska](MANUAL.md) · [English reference](MANUAL-REFERENCE-EN.md) · [Release notes](V2.1.13_STABLE_RELEASE.md)
+[Svenska](MANUAL.md) · [English reference](MANUAL-REFERENCE-EN.md) · [Release notes](V2.1.16_STABLE_RELEASE.md)
 
-This manual covers stable Tome 2.1.13 on Foundry 13.351. Click the question mark in Tome for language selection, full-text search, quick guides and tutorials.
+This manual covers stable Tome 2.1.16 on Foundry 13.351. Click the question mark in Tome for language selection, full-text search, quick guides and tutorials.
 
 ## Contents
 
@@ -364,16 +364,16 @@ Open **Sessions → Language Lab** to inspect language analysis. Test a Swedish 
 3. If Realm Guard's private Notes prototype is in use, add `Config/realm-guard-private-notes/world-id.json` at the end of the command. Use server administrator file access and keep the copy private. Restore Notes support on the destination server as well. Specify other private server files explicitly as needed. Configure server settings, licensing and any external media sources separately.
 4. Point v14.371 at the copy and launch the world from Foundry Setup to run the migration. Check accounts and permissions, scenes, characters and tokens, chat history, media and private notes as both GM and player. Realm Guard on the destination server controls Notes access. Use the original v13.351 world if you need to roll back. [Foundry's user data migration guide](https://foundryvtt.com/article/user-data-backup/)
 
-**Download the world copy from Tome.** The server administrator prepares a ZIP while Foundry is stopped. Windows uses `tar.exe` and Linux/macOS use `zip`.
+**Download the world copy from Tome.** The server administrator prepares the archive while Foundry is stopped. Windows needs `tar.exe` and Linux/macOS need `zip`. Prepare the data ZIP with the source Foundry installation and the Node.js version it uses.
 
 ```text
-node scripts/copy-foundry-world.mjs --zip "Source user data" "Private path/world.zip" world-id
-node scripts/serve-foundry-world-backup.mjs "Foundry app directory" "Source user data" world-id "Private path/world.zip"
+node scripts/copy-foundry-world.mjs --zip --without-gm-notes "Foundry app directory" "Source user data" "Private path/world-data.zip" world-id
+node scripts/serve-foundry-world-backup.mjs "Foundry app directory" "Source user data" world-id - --data-archive "Private path/world-data.zip" ASSISTANT_USER_ID
 ```
 
-1. Add the private Notes file to the first command if it is in use. The ZIP includes the selected world, installed modules and systems, local media in shared folders and the selected private server files. Handle any assets in other worlds' folders or on external services separately. Store the ZIP in a directory the web server does not serve publicly.
-2. Start the headless server with the second command using Foundry 13.351 or 14.371. Add your regular Foundry startup flags after `--`. If you already use a custom launcher, for example for Realm Guard private Notes, it can call `installWorldBackupDownload(express, {appRoot, dataRoot, worldId, archivePath, assistantIds})` from `scripts/foundry-world-backup-server.mjs` before the server listens.
-3. Sign in as a full GM and choose **Import & Export → Export → Full world backup (ZIP) → Download full world ZIP**. To grant access to an Assistant GM, put their Foundry user ID after the ZIP path in the second command or in your launcher's `assistantIds` option. The download uses the regular Foundry login.
+1. The data ZIP includes the selected world, accounts, permissions, installed modules and systems, and local media. It leaves out Tome's private GM Notes, Vault attachments and private server files under `Config`. Regular Foundry journals and their permissions are preserved. Handle media in other worlds or on external services separately. Keep the ZIPs outside the web server's public directories.
+2. Put the Assistant Gamemaster's Foundry user ID in the launcher command. A custom launcher can call `installWorldBackupDownload(express, {appRoot, dataRoot, worldId, archivePath, dataArchivePath, assistantIds})` before the server listens. Use Foundry 13.351 or 14.371. Add regular Foundry startup flags after `--`.
+3. In Tome, choose **Import & Export → Export → World backup (ZIP) → Download world ZIP**. A full GM can select **Include GM Notes & Vault (full backup)** when a full ZIP is also configured. Prepare it with `--zip` and list any private server files at the end. Replace `-` in the launcher command with the full ZIP path. Each GM can also back up their own notes through **Export GM Notes & Vault** in Tome's settings menu. Realm Guard's private Notes use a separate server file.
 4. On the destination server, extract the ZIP into a new user data directory and launch the copy from Foundry **Setup**. Configure server settings, external storage and Notes support separately as needed.
 
 ### Move to another world

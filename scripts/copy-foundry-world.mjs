@@ -3,16 +3,22 @@ import { spawnSync } from 'node:child_process';
 import { constants, createReadStream } from 'node:fs';
 import { chmod, copyFile, link, lstat, mkdir, mkdtemp, readdir, readFile, realpath, rename, rm } from 'node:fs/promises';
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
+import { removeTomeGmNotes } from './world-backup-gm-notes.mjs';
 
 const args = process.argv.slice(2);
 const zipMode = args[0] === '--zip';
-const [sourceArg, destinationArg, worldId, ...privateFiles] = zipMode ? args.slice(1) : args;
+const copyArgs = zipMode ? args.slice(1) : args;
+const dataOnly = copyArgs[0] === '--without-gm-notes';
+const foundryAppArg = dataOnly ? copyArgs[1] : null;
+const [sourceArg, destinationArg, worldId, ...privateFiles] = dataOnly ? copyArgs.slice(2) : copyArgs;
 if (!sourceArg || !destinationArg || !/^[a-z0-9][a-z0-9_-]*$/i.test(worldId ?? '')) {
-  throw Error('Usage: node copy-foundry-world.mjs [--zip] SOURCE NEW_DESTINATION WORLD_ID [Config/path/to/private-file.json ...]');
+  throw Error('Usage: node copy-foundry-world.mjs [--zip [--without-gm-notes FOUNDRY_APP]] SOURCE NEW_DESTINATION WORLD_ID [Config/path/to/private-file.json ...]');
 }
+if (dataOnly && (!zipMode || !foundryAppArg || privateFiles.length)) throw Error('The data-only mode creates a ZIP without private server files.');
 if (zipMode && !/\.zip$/i.test(destinationArg)) throw Error('The ZIP destination must end in .zip.');
 
 const source = await realpath(sourceArg);
+const foundryApp = dataOnly ? await realpath(foundryAppArg) : null;
 const requestedDestination = resolve(destinationArg);
 const destination = join(await realpath(dirname(requestedDestination)), basename(requestedDestination));
 const inside = (root, path) => {
@@ -49,7 +55,7 @@ for (const file of privateFiles) {
   privatePaths.push({path, parts});
 }
 
-if (manifest.system === 'realm-guard') {
+if (manifest.system === 'realm-guard' && !dataOnly) {
   const notes = ['Config', 'realm-guard-private-notes', worldId + '.json'];
   const notePath = await plainPath(source, notes).catch(missing);
   if (notePath && !privatePaths.some(({path}) => relative(path, notePath) === '')) {
@@ -71,12 +77,16 @@ async function copyChecked(from, to) {
   files.push({from, before});
 }
 
+const sourceWorld = dirname(manifestPath);
 async function copyData(from, to) {
   const stat = await lstat(from);
   if (stat.isDirectory() && !stat.isSymbolicLink()) {
     await mkdir(to, {mode: 0o700});
     const entries=zipMode&&from===join(source,'Data','worlds')?[worldId]:await readdir(from);
-    for (const entry of entries) await copyData(join(from, entry), join(to, entry));
+    for (const entry of entries) {
+      if (dataOnly && from === sourceWorld && entry === 'tome-private-vault') continue;
+      await copyData(join(from, entry), join(to, entry));
+    }
   } else if (stat.isFile() && !stat.isSymbolicLink()) {
     await copyChecked(from, to);
   } else {
@@ -113,6 +123,7 @@ try {
   for (const {from, before} of files) {
     if (await hash(from) !== before) throw Error('The source changed. Stop Foundry and retry.');
   }
+  if (dataOnly) await removeTomeGmNotes(join(staging, 'Data', 'worlds', worldId), foundryApp);
   if (await lstat(destination).catch(missing)) throw Error('The destination appeared during the copy.');
   if (zipMode) {
     await writeZip(staging);

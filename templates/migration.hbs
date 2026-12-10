@@ -56,10 +56,14 @@
   {{#if isImport}}{{#if importResult.alreadyImported.length}}<p>{{importResult.alreadyImported.length}} existing copies or standard folders reused.</p>{{/if}}{{/if}}
   <section data-migration-panel="export" {{#unless isExport}}hidden{{/unless}}>
   <h2>Export</h2>
-  <details>
-    <summary>Full world backup (ZIP)</summary>
-    <p>Download the backup prepared by your server administrator. It includes the world database, accounts, permissions and local media. Keep it private.</p>
-    <button class="at-migration-primary" type="button" data-action="downloadFullWorld" {{#if busy}}disabled{{/if}}>Download full world ZIP</button>
+  <details open>
+    <summary>World backup (ZIP)</summary>
+    <p>The server administrator prepares the ZIP with world data, accounts, permissions and local media. By default, Tome GM Notes &amp; Vault are left out.</p>
+    {{#if canIncludeWorldGmNotes}}
+      <label><input type="checkbox" name="includeWorldGmNotes" {{#if busy}}disabled{{/if}}> Include GM Notes &amp; Vault (full backup)</label>
+    {{/if}}
+    <button class="at-migration-primary" type="button" data-action="downloadFullWorld" {{#if busy}}disabled{{/if}}>Download world ZIP</button>
+    <p>Export your own GM Notes &amp; Vault separately from Tome's settings menu.</p>
     <p>Server setup is in <strong>Manual → Copy a world when upgrading Foundry</strong>.</p>
   </details>
   <label>What do you want to export?<select name="transferExportKind" {{#if busy}}disabled{{/if}}>{{#each exportKinds}}<option value="{{id}}" {{#if selected}}selected{{/if}}>{{label}}</option>{{/each}}</select></label>{{#if isCampaignExport}}<p>Create a ZIP of selected campaign content from <strong>{{targetWorld}}</strong> for import into another world.</p><h3>1. Choose what to include</h3>

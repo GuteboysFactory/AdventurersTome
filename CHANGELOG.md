@@ -1,3 +1,9 @@
+## 2.1.16
+
+- Download a world data ZIP without private Tome GM Notes or Vault attachments. Server administrators can grant download access to specific Assistant Gamemaster accounts.
+- Give full Gamemasters the option to download a separately prepared full backup. Each GM can export their own notes and Vault separately.
+- See [the 2.1.16 release notes](docs/V2.1.16_STABLE_RELEASE.md).
+
 ## 2.1.15
 
 - Refresh open character profiles when a Realm Guard contact is edited, relinked, or unlinked. Keep same-name NPCs and each character’s contact details distinct.

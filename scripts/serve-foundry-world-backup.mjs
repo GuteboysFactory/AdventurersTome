@@ -5,9 +5,13 @@ import { installWorldBackupDownload } from './foundry-world-backup-server.mjs';
 
 const args=process.argv.slice(2);
 const separator=args.indexOf('--');
-const [appRoot,dataRoot,worldId,archivePath,...assistantIds]=separator<0?args:args.slice(0,separator);
-if (!appRoot||!dataRoot||!worldId||!archivePath) {
-  throw Error('Usage: node serve-foundry-world-backup.mjs FOUNDRY_APP USER_DATA WORLD_ID ARCHIVE.zip [ASSISTANT_USER_ID ...] [-- FOUNDRY_OPTIONS]');
+const [appRoot,dataRoot,worldId,fullPath,...backupOptions]=separator<0?args:args.slice(0,separator);
+const dataOption=backupOptions.indexOf('--data-archive');
+const dataArchivePath=dataOption<0?undefined:backupOptions.splice(dataOption,2)[1];
+const assistantIds=backupOptions;
+const archivePath=fullPath==='-'?undefined:fullPath;
+if (!appRoot||!dataRoot||!worldId||(!archivePath&&!dataArchivePath)||(dataOption>=0&&!dataArchivePath)) {
+  throw Error('Usage: node serve-foundry-world-backup.mjs FOUNDRY_APP USER_DATA WORLD_ID [FULL.zip or -] [--data-archive DATA.zip] [ASSISTANT_USER_ID ...] [-- FOUNDRY_OPTIONS]');
 }
 const root=await realpath(appRoot), data=await realpath(dataRoot);
 const manifest=JSON.parse(await readFile(join(root,'package.json'),'utf8'));
@@ -25,7 +29,7 @@ const {default:initialize}=await load('dist/init.mjs');
 const {default:Express}=await load('dist/server/express.mjs');
 const listen=Express.prototype.listen;
 Express.prototype.listen=async function(...params) {
-  await installWorldBackupDownload(this,{appRoot:root,dataRoot:data,worldId,archivePath,assistantIds});
+  await installWorldBackupDownload(this,{appRoot:root,dataRoot:data,worldId,archivePath,dataArchivePath,assistantIds});
   return listen.apply(this,params);
 };
 await initialize({root,args:[dataArgument,'--world='+worldId,...options]});

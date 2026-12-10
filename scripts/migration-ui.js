@@ -94,6 +94,7 @@ import './migration-portraits.js';
         types:inventory.types.map(row=>({...row,selected:this.selection.types.includes(row.type)})),
         packs:inventory.packs.map(row=>({...row,selected:this.selection.packs.includes(row.id)})),excludedPacks:inventory.excludedPacks,targetSystem:this.selection.targetSystem,
         includeMedia:this.selection.mediaMode==='include',manifest:m,
+        canIncludeWorldGmNotes:game.user.hasRole?.('GAMEMASTER',{exact:true})===true,
         ready:this.snapshot?.documents.filter(row=>row.status==='ready').length||0,
         needsReview:this.snapshot?.documents.filter(row=>row.status==='needs-review').length||0,
         unmapped:m?.unmappedEntries.length||0,unsupported:m?.unsupportedEntries.length||0,unresolved:m?.unresolvedEntries.length||0,
@@ -145,20 +146,21 @@ import './migration-portraits.js';
       });
     }
     async downloadFullWorld() {
+      const includeNotes=this.element?.querySelector('[name="includeWorldGmNotes"]')?.checked===true;
       return this.run(async signal=>{
         gm();
-        const url=new URL(foundry.utils.getRoute('tome-world-backup/download'),document.baseURI);
+        const url=new URL(foundry.utils.getRoute(includeNotes?'tome-world-backup/download':'tome-world-backup/download-data'),document.baseURI);
         if (url.origin!==location.origin) throw Error('The full world backup must come from this Foundry server.');
         const response=await fetch(url,{method:'HEAD',credentials:'same-origin',cache:'no-store',redirect:'error',signal});
         if (response.status===401 || response.status===403) throw Error('This Foundry account does not have access to full world backups.');
         if (!response.ok || response.headers.get('content-type')?.split(';')[0]!=='application/zip') {
-          throw Error('No full world ZIP is available. Ask your server administrator to prepare one and enable the Tome backup download.');
+          throw Error(includeNotes?'No full world ZIP is available. Ask your server administrator to prepare it.':'No world-data ZIP is available. Ask your server administrator to prepare a ZIP without Tome GM Notes.');
         }
         gm();
         if (signal.aborted) return;
         const link=document.createElement('a');
         link.href=url.href;
-        link.download=`${game.world.id}-full-world.zip`;
+        link.download=`${game.world.id}-${includeNotes?'full-world':'world-data'}.zip`;
         link.click();
       });
     }
