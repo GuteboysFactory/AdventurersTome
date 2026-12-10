@@ -535,7 +535,7 @@ jobs:
               exit 1
             fi
           fi
-          if [[ "$VERSION" == "2.1.7" ]]; then
+          if [[ "$VERSION" == "2.1.7" || "$VERSION" == "2.1.16" ]]; then
             EXPECTED_TAG="$(sed -n 's/^replace-tag: //p' release/READY)"
             if [[ -n "$EXPECTED_TAG" ]]; then
               [[ "$EXPECTED_TAG" =~ ^[a-f0-9]{40}$ ]]
@@ -548,7 +548,9 @@ jobs:
               if [[ "$CURRENT_TAG" == "$EXPECTED_TAG" ]]; then
                 git push --force-with-lease="refs/tags/$VERSION:$EXPECTED_TAG" origin "$GITHUB_SHA:refs/tags/$VERSION"
               fi
-              gh release upload "$VERSION" dist/adventurers-tome.zip --clobber
+              ASSETS=(dist/adventurers-tome.zip)
+              if [[ "$VERSION" == "2.1.16" ]]; then ASSETS+=(dist/module.json); fi
+              gh release upload "$VERSION" "${ASSETS[@]}" --clobber
               gh release edit "$VERSION" --notes-file "docs/V${VERSION}_STABLE_RELEASE.md"
               exit 0
             fi
