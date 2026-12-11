@@ -1,11 +1,10 @@
-import {loadTokenImage,normalizeTokenArt,paintToken,paintTokenEffect,TOKEN_ART_FLAG} from './token-art.mjs';
+import {loadTokenImage,paintToken,paintTokenEffect,placedTokenFrameArt} from './token-art.mjs';
 import {FRAME_ANIMATION_DURATION,FRAME_EFFECT_ACCENTS} from './token-frame-effects.mjs';
 import {loadFrameArtwork} from './token-frame-materials.mjs';
 import {FRAME_SILHOUETTES} from './token-frame-shapes.mjs';
 
 const active=new Map();
 const IMPACT_DURATION=420;
-const BURST_DURATION=540;
 const TRAIL_DURATION=1050;
 let ticker=null;
 
@@ -15,11 +14,12 @@ export function tokenFrameCollisionRadius(token,radius) {
   return radius+Math.min(16,radius*.14*(state.frame.effectStrength/100));
 }
 
-export function reactToTokenFrameImpact(token,{power,nx,ny}) {
+export function reactToTokenFrameImpact(token,{power}) {
   const state=active.get(token);
   if(!state?.texture||token.mesh!==state.mesh||state.mesh.destroyed||token.visible!==true||!state.mesh.visible||!state.mesh.renderable||token.document.hidden&&!game.user.isGM)return;
   const now=performance.now();
-  state.impact={time:now,nx,ny,power:Math.max(power,impactPower(state,now))};
+  state.impact={time:now,power:Math.max(power,impactPower(state,now))};
+  return state.frame.effect;
 }
 
 function impactPower(state,now) {
@@ -30,16 +30,7 @@ function impactPower(state,now) {
 function animationFor(token) {
   const {document,mesh}=token;
   if(!mesh||mesh.destroyed||document.hidden&&!game.user.isGM)return null;
-  const actor=document.baseActor??token.actor;
-  const saved=actor?.flags?.['adventurers-tome']?.[TOKEN_ART_FLAG];
-  const src=document.texture?.src;
-  if(!saved||!src)return null;
-  const image=saved.canvasAnimation?.image===src?src
-    : saved.tokenPoster?.video===src&&/\.webm(?:$|[?#])/i.test(src)?saved.tokenPoster.image:null;
-  if(!image)return null;
-  const {frame,framing}=normalizeTokenArt(saved.framing,saved.frame);
-  if(frame.effect==='none')return null;
-  return {image,legacySource:image!==src?saved.source:null,frame,framing};
+  return placedTokenFrameArt(token);
 }
 
 function release(token) {
@@ -109,9 +100,7 @@ function render(state,now) {
   context.clearRect(0,0,width,height);
   const pulse=impactPower(state,now);
   const effectFrame=pulse>0?{...frame,effectStrength:frame.effectStrength*(1+.65*pulse)}:frame;
-  const age=state.impact?(now-state.impact.time)/BURST_DURATION:1;
-  const impact=age<1?{...state.impact,age}:null;
-  paintTokenEffect(context,effectFrame,(now%FRAME_ANIMATION_DURATION)/FRAME_ANIMATION_DURATION,artwork,impact);
+  paintTokenEffect(context,effectFrame,(now%FRAME_ANIMATION_DURATION)/FRAME_ANIMATION_DURATION,artwork);
   context.drawImage(base,0,0,width,height);
   state.texture?.baseTexture.update();
 }

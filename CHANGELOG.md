@@ -1,3 +1,9 @@
+## 2.1.25
+
+- Draw a visible burst at dice impact on every visible token, including tokens without animated frames.
+- Carry some of the frame's themed particles with the die as it bounces away.
+- See [the 2.1.25 release notes](docs/V2.1.25_STABLE_RELEASE.md).
+
 ## 2.1.24
 
 - Hide the black Foundry outline around borderless Tome and Realm Guard map markers while keeping their click area.

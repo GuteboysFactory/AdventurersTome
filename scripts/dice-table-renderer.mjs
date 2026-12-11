@@ -1,6 +1,8 @@
 import {buildTrajectories, dieDesign, resolveDiceTokenVoice} from "./dice-table-core.mjs";
 import {primeDiceReaction} from "./dice-table-audio.mjs";
 import {diceMeshParts, layoutDiceMesh} from "./dice-table-meshes.mjs";
+import {paintFrameImpact} from "./token-frame-effects.mjs";
+import {placedTokenFrameArt} from "./token-art.mjs";
 import * as tokenFrames from "./token-frame-canvas.js";
 
 function tableViewport() {
@@ -12,12 +14,15 @@ function tableViewport() {
   return {left: rect.left, top: rect.top, width: right - rect.left, height: rect.height, view: rect};
 }
 
+function visibleToken(token) {
+  return token.visible === true && token.mesh?.visible && (!token.document.hidden || game.user.isGM);
+}
+
 function visibleObstacles({view, width, height}) {
   const transform = canvas.stage.worldTransform;
   const scale = Math.hypot(transform.a, transform.b);
   return canvas.tokens.placeables.flatMap(token => {
-    if (token.visible !== true || !token.mesh?.visible ||
-        token.document.hidden && !game.user.isGM || !token.center) return [];
+    if (!visibleToken(token) || !token.center) return [];
     const point = transform.apply(token.center);
     const x = point.x * view.width / canvas.app.screen.width;
     const y = point.y * view.height / canvas.app.screen.height;
@@ -29,6 +34,36 @@ function visibleObstacles({view, width, height}) {
     const sound = voice === "custom" ? token.document.getFlag("adventurers-tome", "diceTokenSound") : null;
     return [{x, y, radius, voice, sound, token}];
   }).slice(0, 100);
+}
+
+function showImpact(parent, effect, {nx, ny, power}, {x, y, scale, duration, token}) {
+  const surface = document.createElement("canvas");
+  const size = 136;
+  const center = size / 2;
+  surface.width = surface.height = size;
+  const context = surface.getContext("2d");
+  if (!context) return;
+  surface.dataset.atDiceImpact = effect ?? "plain";
+  Object.assign(surface.style, {
+    position: "absolute",
+    zIndex: "1",
+    left: `${x - center}px`,
+    top: `${y - center}px`,
+    pointerEvents: "none"
+  });
+  parent.append(surface);
+  const start = performance.now();
+  const draw = now => {
+    const age = Math.max(0, (now - start) / duration);
+    if (age >= 1 || !parent.isConnected || (token && !visibleToken(token))) {
+      surface.remove();
+      return;
+    }
+    context.clearRect(0, 0, size, size);
+    paintFrameImpact(context, effect, center, center, scale, {nx, ny, power, age});
+    requestAnimationFrame(draw);
+  };
+  draw(start);
 }
 
 function element(tag, className, content = "") {
@@ -174,8 +209,24 @@ export function makeDiceView({dice, timing, preferences, presetFor, onSound}) {
         const sound = sounds[soundIndex++];
         const impact = sound.kind === "token";
         if (elapsed - sound.time >= (impact ? 180 : 70)) continue;
+        const obstacle = impact ? obstacles[sound.obstacleIndex] : null;
+        if (obstacle && !visibleToken(obstacle.token)) continue;
         onSound(sound, dice.length);
-        if (impact) tokenFrames.reactToTokenFrameImpact?.(obstacles[sound.obstacleIndex].token, sound);
+        if (obstacle) {
+          const {x, y, radius, token} = obstacle;
+          const {nx, ny, power} = sound;
+          const effect = tokenFrames.reactToTokenFrameImpact?.(token, sound) ?? placedTokenFrameArt(token)?.frame.effect;
+          showImpact(layer, effect, {nx, ny, power: .55 + .45 * power}, {
+            x: x + nx * radius, y: y + ny * radius, scale: .56, duration: effect ? 540 : 320, token
+          });
+          if (effect) {
+            const shell = models[sound.index].shell;
+            shell.querySelector(":scope > [data-at-dice-impact]")?.remove();
+            showImpact(shell, effect, {nx, ny: ny - .5, power: .4 + .35 * power}, {
+              x: size / 2, y: size / 2, scale: size / 160, duration: 420, token
+            });
+          }
+        }
       }
       for (const [index, model] of models.entries()) {
         const die = physics.dice[index];

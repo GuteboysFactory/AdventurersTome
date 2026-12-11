@@ -496,18 +496,9 @@ export function paintFrameAnimation(ctx,effect,size,points,phase,strength=1){
   ctx.restore();
 }
 
-export function paintFrameImpact(ctx,effect,size,points,{nx,ny,power,age}) {
-  const accent=FRAME_EFFECT_ACCENTS[effect];
-  if(!accent||!points.length||![nx,ny,power,age].every(Number.isFinite)||power<=0)return;
-  const center=size/2;
-  let alignment=-Infinity, contact;
-  for(const point of points){
-    const dx=point[0]-center,dy=point[1]-center;
-    const facing=(dx*nx+dy*ny)/(Math.hypot(dx,dy)||1);
-    if(facing>alignment){alignment=facing;contact=point;}
-  }
-  const [x,y]=contact;
-  const scale=size/512;
+export function paintFrameImpact(ctx,effect,x,y,scale,{nx,ny,power,age}) {
+  const accent=FRAME_EFFECT_ACCENTS[effect]??[0xffe6b2,'spark'];
+  if(power<=0)return;
   const [color,kind]=accent;
   if(kind==='fire')paintFireBurst(ctx,x,y,nx,ny,power,age,scale);
   else paintElementBurst(ctx,x,y,nx,ny,power,age,scale,color,kind);
