@@ -128,6 +128,10 @@ function builderContent(state,portraitMode) {
   const {framing,frame} = state;
   const shapeGroups=Object.groupBy(Object.entries(FRAME_SILHOUETTES),([,shape])=>shape.group||'Illustrated frames');
   return `<div class="at-token-builder" data-token-builder>
+    <div class="at-tb-editor-modes" role="group" aria-label="Artwork to edit">
+      <button type="button" data-tb-editor-mode="token" aria-pressed="${!portraitMode}">Map token</button>
+      <button type="button" data-tb-editor-mode="portrait" aria-pressed="${portraitMode}">Character portrait</button>
+    </div>
     <div class="at-tb-stage"><div data-tb-preview ${portraitMode?'':'class="at-tb-frame-preview"'}></div>
       <div class="at-tb-source">${game.user.can('FILES_BROWSE')?'<button type="button" data-tb-browse>Browse images</button>':''}<label class="at-tb-file">Choose file<input type="file" data-tb-file></label></div>
       <small>Drop an image on the preview.</small>
@@ -188,13 +192,14 @@ function builderContent(state,portraitMode) {
   </div>`;
 }
 
-async function openTokenBuilder(input,{portrait=false,file}={}) {
+async function openTokenBuilder(input,{portrait=false,file,position}={}) {
   const actor = editActor(typeof input === 'string' ? await foundry.utils.fromUuid(input) : input);
   if (!canBuild(actor)) throw Error('You need permission to edit this world Actor.');
-  const editorKey=`${actor.uuid}:${portrait?'portrait':'token'}`;
+  const editorKey=actor.uuid;
   const existing=editors.get(editorKey);
   if (existing) {
     existing.dialog.bringToFront();
+    if(existing.portrait!==portrait)return existing.switchMode(portrait,file);
     if (file) existing.loadFile(file);
     return existing.dialog;
   }
@@ -209,7 +214,7 @@ async function openTokenBuilder(input,{portrait=false,file}={}) {
   const starting=portrait?{...state,framing:state.portraitFraming}:tokenArtState(actor,game.settings.get(ID,DEFAULT_FRAME_SETTING)||undefined);
   let frameOpeningWeight=starting.frame.weight;
   const initialSource=portrait&&state.portrait?state.portraitSource:fullArtwork;
-  let source=initialSource, image, localFile, objectUrl, imageRequest=0, saving=false, closed=false, uiState, previewFrame;
+  let source=initialSource, image, localFile, objectUrl, imageRequest=0, saving=false, switching=false, closed=false, uiState, previewFrame;
   let pendingFile=file, acceptFile;
   let lastUpload, artwork;
 
@@ -220,11 +225,11 @@ async function openTokenBuilder(input,{portrait=false,file}={}) {
   }
 
   const dialog=new Dialog({
-    window:{title:`${portrait?'Portrait Editor':'Token Builder'} · ${actor.name}`,resizable:true}, position:{width:730}, classes:['at-token-builder-dialog'], modal:false,
+    window:{title:`Token Builder · ${actor.name}`,resizable:true}, position:position??{width:730}, classes:['at-token-builder-dialog'], modal:false,
     form:{closeOnSubmit:false}, content:builderContent(starting,portrait),
     buttons:[{action:'cancel',label:'Cancel',callback:()=>{if(!saving)return dialog.close();}},
       {action:'save',label:`Save ${name}`,icon:'fa-solid fa-floppy-disk',default:true,callback:async()=>{
-        if (saving || !image || !uiState || uiState.previewPending()) return;
+        if (saving || switching || !image || !uiState || uiState.previewPending()) return;
         const {root,canvas,controls,error,read}=uiState;
         if (!game.user.can('FILES_UPLOAD')) {
           error.textContent='Ask your GM to enable Upload Files for your Foundry role before saving.';
@@ -267,6 +272,22 @@ async function openTokenBuilder(input,{portrait=false,file}={}) {
       }}]
   });
 
+  async function switchMode(next,file) {
+    if(saving||switching||closed)return dialog;
+    switching=true;
+    try {
+      if((localFile||source!==initialSource||uiState?.hasChanges())&&!await Dialog.confirm({
+        window:{title:'Switch artwork editor?'},
+        content:`<p>Changes to the ${portrait?'character portrait':'map token'} have not been saved.</p>`,
+        yes:{label:'Discard changes and switch'},no:{label:'Keep editing'},rejectClose:false
+      }))return dialog;
+      if(saving||closed)return dialog;
+      const {top,left,width,height}=dialog.position??{};
+      await dialog.close();
+      return await openTokenBuilder(actor,{portrait:next,file,position:{top,left,width,height}});
+    } finally {switching=false;}
+  }
+
   dialog.addEventListener('render',()=>{
     const root=dialog.element.querySelector('[data-token-builder]');
     if (!root || uiState?.root===root) return;
@@ -284,6 +305,11 @@ async function openTokenBuilder(input,{portrait=false,file}={}) {
     }
     preview.replaceChildren(canvas);
     const controls=Object.fromEntries([...root.querySelectorAll('[name]')].map(field=>[field.name,field]));
+    const formValues=()=>JSON.stringify(Object.values(controls).map(field=>field.type==='checkbox'?field.checked:field.value));
+    for(const button of root.querySelectorAll('[data-tb-editor-mode]'))button.onclick=()=>{
+      const next=button.dataset.tbEditorMode==='portrait';
+      if(next!==portrait)void switchMode(next).catch(error=>ui.notifications.error(error.message));
+    };
     const isIllustrated=()=>Object.hasOwn(FRAME_SILHOUETTES,controls.shape?.value);
     let illustrated=isIllustrated(), illustratedTint=starting.frame.silhouetteTint||"";
     let illustratedWidth=starting.frame.illustratedBandWidth??frameOpeningWeight;
@@ -495,13 +521,14 @@ async function openTokenBuilder(input,{portrait=false,file}={}) {
       refresh();
     };
     canvas.onlostpointercapture=()=>{drag=null;};
-    uiState={root,canvas,controls,error,read,previewPending:()=>previewPending};
+    const initialValues=formValues();
+    uiState={root,canvas,controls,error,read,previewPending:()=>previewPending,hasChanges:()=>formValues()!==initialValues};
     refresh();
     if (pendingFile) {accept(pendingFile);pendingFile=null;}
     else void load(source,localFile,objectUrl);
   });
   dialog.addEventListener('close',()=>{closed=true;cancelAnimationFrame(previewFrame);editors.delete(editorKey);if(objectUrl)URL.revokeObjectURL(objectUrl);},{once:true});
-  editors.set(editorKey,{dialog,loadFile:file=>{if(acceptFile)acceptFile(file);else pendingFile=file;}});
+  editors.set(editorKey,{dialog,portrait,switchMode,loadFile:file=>{if(acceptFile)acceptFile(file);else pendingFile=file;}});
   try {await dialog.render({force:true});return dialog;}
   catch (error) {editors.delete(editorKey);throw error;}
 }
@@ -616,16 +643,21 @@ function mountPortrait(actor,art,image,surface) {
     bar.dataset.atTbPortrait='';
     art.append(bar);
   }
-  const existingBuilder=art.querySelector('[data-action="tokenBuilder"]');
   const group=surface==='group';
   const mayBuild=!group && canBuild(editActor(actor));
+  art.classList.toggle('at-tb-unified-art',mayBuild);
+  const stage=art.querySelector('[data-rg-portrait-stage]');
+  if(mayBuild&&stage){
+    stage.tabIndex=-1;
+    stage.removeAttribute('title');
+    stage.setAttribute('aria-disabled','true');
+  }
   const hasModes=new Set(Object.values(paths).filter(Boolean)).size>1;
   showPortrait(image,choice.image);
   bar.hidden=!hasModes && !mayBuild;
   if (bar.hidden) return;
   bar.innerHTML=`${hasModes?`<select aria-label="Portrait image">${[['full','Full artwork'],['portrait','Portrait'],['token','Token image']].filter(([key])=>paths[key]).map(([key,label])=>option(key,label)).join('')}</select>`:''}
-    ${mayBuild&&!existingBuilder?'<button type="button" data-at-tb-open title="Token Builder" aria-label="Open Token Builder"><i class="fa-solid fa-crop-simple" aria-hidden="true"></i></button>':''}
-    ${mayBuild?'<button type="button" data-at-tb-portrait-edit title="Create portrait" aria-label="Create portrait"><i class="fa-solid fa-image" aria-hidden="true"></i></button>':''}`;
+    ${mayBuild?'<button type="button" data-at-tb-open title="Token Builder" aria-label="Open Token Builder"><i class="fa-solid fa-crop-simple" aria-hidden="true"></i></button>':''}`;
   const chooser=bar.querySelector('select');
   if (chooser) {
     chooser.value=choice.mode;
@@ -637,9 +669,6 @@ function mountPortrait(actor,art,image,surface) {
   }
   bar.querySelector('[data-at-tb-open]')?.addEventListener('click',event=>{
     event.stopPropagation();openSafely(actor);
-  });
-  bar.querySelector('[data-at-tb-portrait-edit]')?.addEventListener('click',event=>{
-    event.stopPropagation();openSafely(actor,{portrait:true});
   });
 }
 

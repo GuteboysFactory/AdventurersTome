@@ -1,3 +1,9 @@
+## 2.1.21
+
+- Open Token Builder from a single character sheet icon and switch between map token and character portrait editing.
+- Restore access to Token Builder on Realm Guard character sheets when the system's own token control is hidden.
+- See [the 2.1.21 release notes](docs/V2.1.21_STABLE_RELEASE.md).
+
 ## 2.1.20
 
 - Draw Token Builder animations on the map over a transparent PNG, avoiding the opaque square some clients showed around WebM tokens.

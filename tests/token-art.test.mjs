@@ -365,7 +365,7 @@ test('artwork updates keep distinct choices for Actors, Group, Home and the shee
   }});
   const game={user:{id:'gm',can:permission=>permission==='FILES_UPLOAD'},world:{id:'qa'},system:{id:'realm-guard'},actors:new Map([[actor.id,actor]]),
     scenes:{contents:[scene(token,other),scene(custom)]}};
-  const classes=()=>({add(){},contains:()=>false});
+  const classes=()=>{const values=new Set();return {add:name=>values.add(name),contains:name=>values.has(name),toggle:(name,on)=>on?values.add(name):values.delete(name)};};
   const image=src=>({src,classList:classes(),getAttribute(){return this.src;},toggleAttribute(){}});
   const home=image('old-home.png');
   home.dataset={atTbHomeActor:actor.id};
@@ -424,6 +424,10 @@ test('artwork updates keep distinct choices for Actors, Group, Home and the shee
   context.openTokenBuilder=async (document,options)=>opened.push({document,options});
   hooks.get('ready')();
   game.actors.get(actor.id).canUserModify=()=>true;
+  hooks.get('renderApplicationV2')({actor:synthetic},sheet);
+  assert.equal(sheetArt.classList.contains('at-tb-unified-art'),true);
+  assert.equal((sheetBar.innerHTML.match(/data-at-tb-open/g)||[]).length,1);
+  assert.doesNotMatch(sheetBar.innerHTML,/data-at-tb-portrait-edit/);
   let intercepted=false;
   listeners.get('click')({target:legacyButton,preventDefault(){intercepted=true;},stopImmediatePropagation(){}});
   assert.equal(intercepted,true);

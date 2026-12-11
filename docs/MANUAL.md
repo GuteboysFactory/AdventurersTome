@@ -1,6 +1,6 @@
 # Adventurer’s Tome – användarmanual
 
-**Dokumenterad stabil version** är 2.1.20. **Foundry-baslinjen** är 13.351. Menynamnen följer det engelska gränssnittet. [Versionsinformation för 2.1.20](V2.1.20_STABLE_RELEASE.md)
+**Dokumenterad stabil version** är 2.1.21. **Foundry-baslinjen** är 13.351. Menynamnen följer det engelska gränssnittet. [Versionsinformation för 2.1.21](V2.1.21_STABLE_RELEASE.md)
 
 [English](MANUAL-EN.md) · [Svensk fördjupning](MANUAL-REFERENS.md)
 
@@ -91,7 +91,7 @@ När GM markerar en spelarkaraktär som **Group member** kan Tome ge gruppens sp
 ### Ändra bild på en karaktär du får redigera
 <!-- tome-manual portrait|guide|all|portrait full artwork helbild home actors porträtt -->
 
-1. Öppna karaktärsprofilen i Tome och välj porträttredigeringen. Du kan även klicka på porträttet i Foundrys karaktärsblad eller släppa en bildfil på det för att öppna Tomes **Portrait Editor**.
+1. Öppna **Token Builder** från karaktärsprofilen eller ikonen på karaktärsbladet. Välj **Character portrait**. Om du släpper en lokal bildfil på porträttet öppnas det läget direkt.
 2. Lägg in källbilden och justera beskärningen. Välj den bild du vill se i **Full artwork**, **Portrait** eller **Token image**. Hovra över bilden i **Group** eller på bladet för att visa tillgängliga bildval. Skapa eller redigera själva bilden i profilen eller bildredigeraren.
 3. För en karttoken kan du välja form och ramens struktur var för sig. Under **Customize frame** kan du välja färger och justera tjockleken. Du kan också välja en bild utan ram eller en animerad effekt som sken, eld, frost eller gnistor.
 4. Spara och kontrollera bilden i **Group**, på **Home** och på Foundrys karaktärsblad. När en tokenbild sparas uppdateras prototypen och spelbara kartkopior där du har behörighet. Avmarkera alternativet att ersätta egna tokenbilder om befintliga kartkopior ska behålla sin särskilda bild.
@@ -462,6 +462,7 @@ För system- eller modulutvecklare finns det separata kontrakt för [Integration
 
 | Version | Dokumentation |
 | --- | --- |
+| **2.1.21** | En gemensam ikon för karttoken och karaktärsporträtt i Token Builder. |
 | **2.1.13** | Animerat tärningsbord, numeriska pooler, Genesys symboltärningar och Daggerhearts Hope och Fear. |
 | **2.1.12** | Tomes scenknappar visas för GM. Spelare använder Foundrys vanliga scennavigering. |
 | **2.1.11** | Tokeneffekter utanför rutan, dold markeringskontur och synlig rullist i Token Builder. |

@@ -25,6 +25,11 @@
 }
 .at-token-builder-dialog .form-footer { flex: 0 0 auto; }
 .at-token-builder { display: grid; grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr); gap: 1rem; }
+.at-tb-editor-modes { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: .5rem; }
+.at-tb-editor-modes button { flex: 1; }
+.at-tb-editor-modes button[aria-pressed="true"] { border-color: var(--at-gold-bright); background-color: #49351e; }
+.at-tb-unified-art :is([data-action="tokenBuilder"], [data-action="chooseArt"]) { display: none !important; }
+.at-tb-unified-art [data-rg-portrait-stage] { cursor: default; pointer-events: none; }
 .at-tb-stage, .at-tb-options { display: grid; align-content: start; gap: .55rem; min-width: 0; }
 .at-tb-frame-preview { display:grid; place-items:center; aspect-ratio:1; }
 .at-tb-stage canvas {

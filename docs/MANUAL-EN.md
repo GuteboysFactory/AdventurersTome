@@ -1,8 +1,8 @@
 # Adventurer’s Tome user manual
 
-[Svenska](MANUAL.md) · [English reference](MANUAL-REFERENCE-EN.md) · [Release notes](V2.1.20_STABLE_RELEASE.md)
+[Svenska](MANUAL.md) · [English reference](MANUAL-REFERENCE-EN.md) · [Release notes](V2.1.21_STABLE_RELEASE.md)
 
-This manual covers stable Tome 2.1.20 on Foundry 13.351. Click the question mark in Tome for language selection, full-text search, quick guides and tutorials.
+This manual covers stable Tome 2.1.21 on Foundry 13.351. Click the question mark in Tome for language selection, full-text search, quick guides and tutorials.
 
 ## Contents
 
@@ -84,7 +84,7 @@ Use **Group → View Profile** for public campaign information, biography, facts
 ### Change character artwork
 <!-- tome-manual portrait|guide|all|portrait full artwork helbild home actors porträtt -->
 
-1. Open the character’s Tome profile and choose portrait editing. On compatible Foundry sheets, click or drop a local image on the portrait to open **Portrait Editor**.
+1. Open **Token Builder** from the character profile or the icon on the character sheet. Choose **Character portrait**. Dropping a local image on the portrait opens that mode directly.
 2. Choose the source, adjust the crop and save. Hover over the image in **Group** or on the sheet to choose **Full artwork**, **Portrait** or **Token image** where available.
 3. Check **Group**, **Home** and the sheet. Home uses the saved portrait or falls back to full artwork. The Foundry Actors list shows token artwork for the supported characters.
 
@@ -404,6 +404,7 @@ node scripts/serve-foundry-world-backup.mjs "Foundry app directory" "Source user
 
 [Back to contents](#contents)
 
+- **2.1.21** covers the unified Token Builder icon and its map token and character portrait modes.
 - **2.1.13** covers the animated dice table, numeric pools, Genesys narrative dice and Daggerheart’s Hope and Fear.
 - **2.1.12** covers the GM scene controls. Players use Foundry’s standard scene navigation.
 - **2.1.11** covers token effects beyond the grid square, the hidden selection outline and Token Builder’s scrollbar.
