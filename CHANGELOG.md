@@ -1,3 +1,9 @@
+## 2.1.27
+
+- Draw token routes as translucent gray dashes.
+- Leave fading footprints along the route a token takes, including when a frame effect is active.
+- See [the 2.1.27 release notes](docs/V2.1.27_STABLE_RELEASE.md).
+
 ## 2.1.26
 
 - Make tokens rock briefly when struck by a die and improve the visibility of themed impact particles.

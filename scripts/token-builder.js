@@ -1,6 +1,7 @@
 import {filePickerClass,dialogV2Class} from './foundry-platform.js';
 import {FRAME_EFFECT_GROUPS, MAX_FRAME_BAND_WIDTH, MAX_FRAME_DIAMETER, MIN_FRAME_BAND_WIDTH, MIN_FRAME_DIAMETER, TOKEN_PREVIEW_SIZE, TOKEN_SHAPES, TOKEN_ART_FLAG, TOKEN_ART_ROTATION_PATH, TOKEN_SIZE, actorArtworkUpdate, actorFullArtwork, actorHomeArtwork, actorPortraitArtwork, defaultTokenLockRotation, loadTokenImage, normalizeTokenArt, paintToken, placedTokenArtworkUpdates, tokenArtState, tokenFrameScale, tokenGridSize} from './token-art.mjs';
 import './token-frame-canvas.js';
+import './token-movement.js';
 import {FRAME_MATERIALS, FRAME_ORNAMENTS, FRAME_ORNAMENT_SLOTS, applyFrameMaterial, loadFrameArtwork} from './token-frame-materials.mjs';
 import {FRAME_SILHOUETTES} from './token-frame-shapes.mjs';
 import {FRAME_ANIMATION_DURATION} from './token-frame-effects.mjs';
