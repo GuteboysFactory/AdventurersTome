@@ -1,3 +1,8 @@
+## 2.1.19
+
+- Replace the ownership map of automatically managed contact journals using Foundry v14's document update operator. Explicit GM overrides are preserved.
+- See [the 2.1.19 release notes](docs/V2.1.19_STABLE_RELEASE.md).
+
 ## 2.1.18
 
 - Accept GM Inbox notes after Foundry reorders packet fields. If the original session or quest is unavailable, choose an existing entry and save the notes there.

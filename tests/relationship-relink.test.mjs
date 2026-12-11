@@ -126,6 +126,42 @@ test('a contact projection already matched by source key skips interactive name 
   assert.equal(created.options.adventurersTomeIdentityChecked,true);
 });
 
+test('contact resync replaces ownership on v14 and preserves a GM permission override', async () => {
+  const previous = {default:0, StaleUser1234567:2};
+  const desired = {default:0, CurrentUser12345:2};
+  const updates = [];
+  const context = vm.createContext({
+    MODULE_ID:'adventurers-tome', WORLD_PROFILE_FLAG:'worldProfile', PROJECTION_FLAG:'semanticProjection',
+    foundry:{data:{operators:{ForcedReplacement:{create:value=>({replacement:value})}}}},
+    ATTestAI:{modules:{get:()=>null},flags:doc=>doc},
+    clone:structuredClone, clean:value=>String(value??''),
+    managedProjectionOwnership:async()=>({ownership:desired,sourceUuids:['Actor.source'],policy:'semantic-source'}),
+    projectionProfile:()=>({profile:{},generatedSummary:''}), ensureOverview:async()=>{},
+    projectionOf:journal=>journal.projection
+  });
+  vm.runInContext(block(projection,'function ownershipSignature','function relationLabel')
+    +block(projection,'async function updateProjection','async function markInactive'),context);
+  const journal = {ownership:previous,name:'Old name',folder:'contacts',projection:{},update:async payload=>updates.push(payload)};
+  const group = {name:'New name',relationships:[]};
+  await context.updateProjection(journal,group,{id:'contacts'});
+  assert.deepEqual(updates[0].ownership.replacement,desired);
+  assert.ok(!Object.keys(updates[0]).some(key=>key.startsWith('ownership.')));
+  assert.deepEqual(journal.ownership,previous);
+
+  journal.projection={permissionOverride:true};
+  await context.updateProjection(journal,group,{id:'contacts'});
+  assert.ok(!Object.keys(updates[1]).some(key=>key.startsWith('ownership')));
+  assert.equal(updates[1]['flags.adventurers-tome.semanticProjection'].ownershipManaged,false);
+
+  journal.projection={};
+  context.foundry={};
+  await context.updateProjection(journal,group,{id:'contacts'});
+  assert.equal(updates[2]['ownership.-=StaleUser1234567'],null);
+  assert.equal(updates[2]['ownership.CurrentUser12345'],2);
+  assert.equal(updates[2]['ownership.default'],0);
+  assert.equal(updates[2].ownership,undefined);
+});
+
 test('the open character profile exposes a stable refresh region even when it has no relations', () => {
   Handlebars.registerHelper('atImageSrc',value=>value);
   const render = Handlebars.compile(read('templates/tome.hbs'));

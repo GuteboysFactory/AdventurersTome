@@ -245,12 +245,15 @@ function applyExactOwnershipUpdate(update, currentOwnership = {}, desiredOwnersh
     ? currentOwnership
     : {};
 
+  const replacement = globalThis.foundry?.data?.operators?.ForcedReplacement;
+  if (typeof replacement?.create === "function") {
+    update.ownership = replacement.create(desired);
+    return update;
+  }
+
   const desiredKeys = new Set(Object.keys(desired));
 
-  // Foundry document updates merge nested ownership objects. Writing only the
-  // desired object therefore leaves stale per-user keys behind. Use flattened
-  // ownership paths plus Foundry's -= deletion syntax so the stored ownership
-  // converges exactly to the desired state.
+  // Foundry v13 merges ownership objects and uses -= for removed users.
   for (const [key, value] of Object.entries(desired)) {
     update[`ownership.${key}`] = Number(value);
   }
