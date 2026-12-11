@@ -1,6 +1,7 @@
 import {buildTrajectories, dieDesign, resolveDiceTokenVoice} from "./dice-table-core.mjs";
 import {primeDiceReaction} from "./dice-table-audio.mjs";
 import {diceMeshParts, layoutDiceMesh} from "./dice-table-meshes.mjs";
+import {reactToTokenFrameImpact, tokenFrameCollisionRadius} from "./token-frame-canvas.js";
 
 function tableViewport() {
   const board = canvas?.app?.canvas ?? canvas?.app?.view;
@@ -20,11 +21,12 @@ function visibleObstacles({view, width, height}) {
     const point = transform.apply(token.center);
     const x = point.x * view.width / canvas.app.screen.width;
     const y = point.y * view.height / canvas.app.screen.height;
-    const radius = Math.max(8, Math.min(token.w, token.h) * scale * .48);
+    const bodyRadius = Math.max(8, Math.min(token.w, token.h) * scale * .48);
+    const radius = tokenFrameCollisionRadius(token, bodyRadius);
     if (![x, y, radius].every(Number.isFinite) || x < -radius || y < -radius || x > width + radius || y > height + radius) return [];
     const voice = resolveDiceTokenVoice(token.document.getFlag("adventurers-tome", "diceTokenVoice"), game.system.id, token.actor);
     const sound = voice === "custom" ? token.document.getFlag("adventurers-tome", "diceTokenSound") : null;
-    return [{x, y, radius, voice, sound}];
+    return [{x, y, radius, voice, sound, token}];
   }).slice(0, 100);
 }
 
@@ -169,7 +171,9 @@ export function makeDiceView({dice, timing, preferences, presetFor, onSound}) {
       if (elapsed < 0) return;
       while (soundIndex < sounds.length && sounds[soundIndex].time <= elapsed) {
         const sound = sounds[soundIndex++];
-        if (elapsed - sound.time < 70) onSound(sound, dice.length);
+        if (elapsed - sound.time >= 70) continue;
+        if (sound.kind === "token") reactToTokenFrameImpact(obstacles[sound.obstacleIndex].token, sound);
+        onSound(sound, dice.length);
       }
       for (const [index, model] of models.entries()) {
         const die = physics.dice[index];

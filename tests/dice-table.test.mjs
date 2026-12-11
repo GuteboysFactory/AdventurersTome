@@ -254,6 +254,24 @@ test("a client-local token collision reverses a die while its shared settle time
   assert.equal(clean.dice[0].sounds.some(sound => sound.kind === "token"), false);
 });
 
+test("an animated frame can deflect a die earlier and identifies the token that was hit", () => {
+  const timing = createTiming(1000, 1, "roll", "scene");
+  const input = {width: 810, height: 480, size: 42, timing, seed: "roll"};
+  const clean = buildTrajectories({...input, obstacles: []});
+  const at = clean.dice[0].frames[25];
+  const token = {x: at.x + 24, y: at.y, radius: 38};
+  const distant = {x: 810, y: 0, radius: 8};
+  const bounce = radius => buildTrajectories({...input, obstacles: [distant, {...token, radius}]})
+    .dice[0].sounds.find(sound => sound.kind === "token");
+  const bodyHit = bounce(token.radius);
+  const frameHit = bounce(token.radius + 10);
+  assert.equal(frameHit.obstacleIndex, 1);
+  assert.ok(frameHit.time < bodyHit.time);
+  assert.ok(frameHit.power > 0);
+  assert.ok(frameHit.nx < 0);
+  assert.ok(Math.abs(Math.hypot(frameHit.nx, frameHit.ny) - 1) < 1e-9);
+});
+
 test("system presets can lock color and ink while ordinary dice use client preferences", () => {
   const d6 = {faces: 6, value: 5};
   assert.equal(dieDesign(d6).model, "beveled");

@@ -1,3 +1,9 @@
+## 2.1.22
+
+- Dice bounce against animated token frames and trigger a directional reaction that fits the active frame effect.
+- Moving animated tokens leave a fading trail in the effect's color, respecting player visibility.
+- See [the 2.1.22 release notes](docs/V2.1.22_STABLE_RELEASE.md).
+
 ## 2.1.21
 
 - Open Token Builder from a single character sheet icon and switch between map token and character portrait editing.

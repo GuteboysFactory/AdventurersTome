@@ -1,6 +1,6 @@
 import {FRAME_MATERIALS, FRAME_ORNAMENTS, FRAME_ORNAMENT_SLOTS, applyFrameMaterial, blendColor, tintedSilhouette, tokenFramePattern} from './token-frame-materials.mjs';
 import {FRAME_SILHOUETTES} from './token-frame-shapes.mjs';
-import {FRAME_EFFECT_PADDING,paintFrameAnimation} from './token-frame-effects.mjs';
+import {FRAME_EFFECT_PADDING,paintFrameAnimation,paintFrameImpact} from './token-frame-effects.mjs';
 
 const ID = "adventurers-tome";
 export const TOKEN_ART_FLAG = "tokenArtV1";
@@ -409,7 +409,7 @@ function tokenCanvasSize(hasFrame,fitToEdges,scale,expansion,ornamentPadding,eff
   return TOKEN_SIZE+2*Math.ceil((expansion+Math.max(ornamentPadding,effectPadding))*maxScale+TOKEN_SIZE*(maxScale-1)/2);
 }
 
-function paintEffect(ctx,frame,phase,silhouette,profile,opening,bandWidth,expansion,origin,scale,outputSize) {
+function paintEffect(ctx,frame,phase,silhouette,profile,opening,bandWidth,expansion,origin,scale,outputSize,impact) {
   ctx.save();
   if(silhouette)traceSilhouette(ctx,silhouette);
   else traceFrame(ctx,frame.shape,TOKEN_SIZE,opening);
@@ -419,10 +419,11 @@ function paintEffect(ctx,frame,phase,silhouette,profile,opening,bandWidth,expans
     ? profile.outer.map((_,index)=>outerPoint(profile,index,expansion-1))
     : perimeter(frame.shape,TOKEN_SIZE,opening-bandWidth);
   paintFrameAnimation(ctx,frame.effect,TOKEN_SIZE,points,phase,(frame.effectStrength??100)/100);
+  if(impact)paintFrameImpact(ctx,frame.effect,TOKEN_SIZE,points,impact);
   ctx.restore();
 }
 
-export function paintTokenEffect(ctx,frame,phase,artwork={}) {
+export function paintTokenEffect(ctx,frame,phase,artwork={},impact=null) {
   const silhouette=FRAME_SILHOUETTES[frame.shape];
   const bandWidth=(silhouette?frame.illustratedBandWidth:frame.bandWidth)??frame.weight;
   const expansion=Math.max(0,bandWidth-frame.weight);
@@ -434,7 +435,7 @@ export function paintTokenEffect(ctx,frame,phase,artwork={}) {
   ctx.save();
   ctx.translate(origin,origin);
   ctx.scale(scale,scale);
-  paintEffect(ctx,frame,phase,silhouette,profile,TOKEN_SIZE*.03+frame.weight,bandWidth,expansion,origin,scale,size);
+  paintEffect(ctx,frame,phase,silhouette,profile,TOKEN_SIZE*.03+frame.weight,bandWidth,expansion,origin,scale,size,impact);
   ctx.restore();
 }
 

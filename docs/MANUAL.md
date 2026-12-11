@@ -1,6 +1,6 @@
 # Adventurer’s Tome – användarmanual
 
-**Dokumenterad stabil version** är 2.1.21. **Foundry-baslinjen** är 13.351. Menynamnen följer det engelska gränssnittet. [Versionsinformation för 2.1.21](V2.1.21_STABLE_RELEASE.md)
+**Dokumenterad stabil version** är 2.1.22. **Foundry-baslinjen** är 13.351. Menynamnen följer det engelska gränssnittet. [Versionsinformation för 2.1.22](V2.1.22_STABLE_RELEASE.md)
 
 [English](MANUAL-EN.md) · [Svensk fördjupning](MANUAL-REFERENS.md)
 
@@ -177,7 +177,7 @@ Från Tome 2.1.13 kan varje spelare välja tärningarnas utseende och ljud för 
 1. Öppna Tome, klicka på kugghjulet **Settings & Tools** och välj **Dice Settings**.
 2. Välj **D6 model** för att byta mellan fasad, klassisk rundad och skarpkantad. Under **D6 markings** kan du välja prickar eller siffror på alla modeller. **Model default** ger prickar på den klassiska modellen och siffror på de andra. I **Dice material** finns mörkt stål, ben, marmor och tolv fantasyteman. Förhandsvisningen visar hur dina val ser ut tillsammans.
 3. Klicka på färgrutan vid **Dice color** för att byta tärningens färg eller på rutan vid **Dice marking color** för att byta färg på prickarna eller siffrorna. **Use material color** återställer färgen för den raden. Klicka **Save** och slå en tärning för att se ditt val.
-4. Med **Play dice sounds** spelas ett inspelat kast per tärning. Tome varierar mellan tre klipp när flera tärningar rullar. Du hör också plastklacket när en tärning studsar mot en synlig token. Under **Token voices on dice hits** kan du välja **Every hit** (standard), **Occasionally** eller **Off**. Plastklacket hörs även med röstljuden avstängda.
+4. Med **Play dice sounds** spelas ett inspelat kast per tärning. Tome varierar mellan tre klipp när flera tärningar rullar. Du hör också plastklacket när en tärning studsar mot en synlig token. Under **Token voices on dice hits** kan du välja **Every hit** (standard), **Occasionally** eller **Off**. Plastklacket hörs även med röstljuden avstängda. En tärning kan studsa redan vid kanten av en synlig animerad tokenram. Effekten pulserar och reagerar på träffsidan. Eldringar flammar till med gnistor och rök, frost kastar isflisor och vatten stänker. Reaktionen syns även med tärningsljudet avstängt. När en animerad token rör sig på kartan lämnar den ett kort, tonande spår i effektens färg. Spelare ser spåret där de har sikt.
 
 Med **Automatic** använder Tome Realm Guards **Inventory & Gear → Silhouette** för att välja röstgrupp. Karaktärsbladets förval **Male** gäller om spelaren ännu inte valt siluett. GM kan ändra eller stänga av rösten per token under **Appearance → Dice hit reaction**. För en NPC utan sparad siluett kan GM välja röst där. Tome väljer slumpmässigt bland klippen i den aktuella röstgruppen. Två röster ingår och GM kan välja fyra ytterligare ljudfiler under **Dice Settings → World voice clips**.
 
@@ -462,6 +462,7 @@ För system- eller modulutvecklare finns det separata kontrakt för [Integration
 
 | Version | Dokumentation |
 | --- | --- |
+| **2.1.22** | Tärningsträffar i animerade tokenramar och tonande rörelsespår. |
 | **2.1.21** | En gemensam ikon för karttoken och karaktärsporträtt i Token Builder. |
 | **2.1.13** | Animerat tärningsbord, numeriska pooler, Genesys symboltärningar och Daggerhearts Hope och Fear. |
 | **2.1.12** | Tomes scenknappar visas för GM. Spelare använder Foundrys vanliga scennavigering. |

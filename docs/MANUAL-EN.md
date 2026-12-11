@@ -1,8 +1,8 @@
 # Adventurer’s Tome user manual
 
-[Svenska](MANUAL.md) · [English reference](MANUAL-REFERENCE-EN.md) · [Release notes](V2.1.21_STABLE_RELEASE.md)
+[Svenska](MANUAL.md) · [English reference](MANUAL-REFERENCE-EN.md) · [Release notes](V2.1.22_STABLE_RELEASE.md)
 
-This manual covers stable Tome 2.1.21 on Foundry 13.351. Click the question mark in Tome for language selection, full-text search, quick guides and tutorials.
+This manual covers stable Tome 2.1.22 on Foundry 13.351. Click the question mark in Tome for language selection, full-text search, quick guides and tutorials.
 
 ## Contents
 
@@ -169,7 +169,7 @@ Starting in Tome 2.1.13, each player can choose dice appearance and sounds for t
 1. Open Tome, click the **Settings & Tools** gear, and choose **Dice Settings**.
 2. Choose **D6 model** to switch between beveled, classic rounded and sharp-edged. Use **D6 markings** to choose pips or numbers on any model. **Model default** uses pips on the classic model and numbers on the others. **Dice material** includes dark steel, bone, marble and twelve fantasy themes. The preview shows how your choices look together.
 3. Click the swatch next to **Dice color** to change the dice or **Dice marking color** to change the pips or numbers. **Use material color** restores that row’s default. Click **Save** and roll a die to see your selection.
-4. **Play dice sounds** plays one recorded roll per die. Tome varies among three clips when several dice roll. You also hear a plastic clack when a die bounces off a visible token. Under **Token voices on dice hits**, choose **Every hit** (default), **Occasionally**, or **Off**. The clack still plays with voices turned off.
+4. **Play dice sounds** plays one recorded roll per die. Tome varies among three clips when several dice roll. You also hear a plastic clack when a die bounces off a visible token. Under **Token voices on dice hits**, choose **Every hit** (default), **Occasionally**, or **Off**. The clack still plays with voices turned off. Dice can bounce off the edge of a visible animated token frame. The effect briefly pulses and reacts on the side that was hit. Flames flare with sparks and smoke, frost scatters ice shards, and water splashes. The reaction is visible with dice sounds turned off. An animated token leaves a short, fading trail in the color of the effect as it moves across the map. Players see the trail where they have vision.
 
 With **Automatic**, Tome uses Realm Guard’s **Inventory & Gear → Silhouette** to select a voice group. The sheet’s default **Male** applies when the player has yet to choose a silhouette. The GM can override or disable the reaction per token under **Appearance → Dice hit reaction**. For an NPC without a saved silhouette, the GM can assign a voice there. Tome picks a clip at random from the selected voice group. Tome includes two voice clips. The GM can choose four more audio files under **Dice Settings → World voice clips**.
 
@@ -404,6 +404,7 @@ node scripts/serve-foundry-world-backup.mjs "Foundry app directory" "Source user
 
 [Back to contents](#contents)
 
+- **2.1.22** covers dice impacts on animated frames and fading trails behind moving tokens.
 - **2.1.21** covers the unified Token Builder icon and its map token and character portrait modes.
 - **2.1.13** covers the animated dice table, numeric pools, Genesys narrative dice and Daggerheart’s Hope and Fear.
 - **2.1.12** covers the GM scene controls. Players use Foundry’s standard scene navigation.

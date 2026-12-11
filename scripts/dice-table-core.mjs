@@ -174,7 +174,7 @@ export function buildTrajectories({width, height, size, obstacles, timing, seed}
           const key = index * obstacles.length + j;
           if (time - (contacts.get(key) ?? -10000) > 100) {
             contacts.set(key, time);
-            die.sounds.push({time, kind: "token", voice: token.voice, sound: token.sound, power: Math.min(1, -approach / 700)});
+            die.sounds.push({time, kind: "token", obstacleIndex: j, nx, ny, voice: token.voice, sound: token.sound, power: Math.min(1, -approach / 700)});
           }
         }
         const beat = 62 + Math.min(110, 4500 / Math.max(40, speed));

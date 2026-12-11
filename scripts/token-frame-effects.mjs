@@ -6,6 +6,14 @@ export const FRAME_EFFECT_PADDING=Object.freeze({
   sickness:195,angry:145,healing:140,moonlight:105,sandstorm:185,tidalRing:110,
   bloodMoon:95,autumnLeaves:130,voidRift:120,runicWard:85,celestialOrbit:120
 });
+export const FRAME_EFFECT_ACCENTS=Object.freeze({
+  fire:[0xff9a41,'fire'],emberFire:[0xe45829,'fire'],sparks:[0xffcb71,'spark'],frost:[0xa8e9ff,'shard'],
+  stormHalo:[0x84a8ff,'spark'],sandstorm:[0xd9ac68,'dust'],tidalRing:[0x55d8ed,'droplet'],glow:[0xffd790,'light'],
+  holyAura:[0xffebae,'light'],healing:[0xaaf491,'light'],moonlight:[0xd5e4ff,'light'],feyWisps:[0x95ead2,'light'],
+  autumnLeaves:[0xdc8b53,'leaf'],celestialOrbit:[0xb1b5ff,'light'],arcane:[0xc391ff,'shard'],ghostlyLight:[0x75edce,'mist'],
+  deathShadow:[0x766694,'mist'],sickness:[0xa0ba50,'mist'],angry:[0xff6a52,'spark'],bloodMoon:[0xce5065,'mist'],
+  voidRift:[0xaa70eb,'mist'],runicWard:[0x9eaaff,'shard']
+});
 const signal=(seed,index)=>((Math.sin(seed*127.1+index*311.7)*43758.5453)%1+1)%1;
 const clamp=(value,min=0,max=1)=>Math.max(min,Math.min(max,value));
 const smooth=value=>{const p=clamp(value);return p*p*(3-2*p);};
@@ -486,4 +494,88 @@ export function paintFrameAnimation(ctx,effect,size,points,phase,strength=1){
   ctx.scale(scale,scale);
   effects[effect](ctx,((phase%1)+1)%1,positions,strength);
   ctx.restore();
+}
+
+export function paintFrameImpact(ctx,effect,size,points,{nx,ny,power,age}) {
+  const accent=FRAME_EFFECT_ACCENTS[effect];
+  if(!accent||!points.length||![nx,ny,power,age].every(Number.isFinite)||power<=0)return;
+  const center=size/2;
+  let alignment=-Infinity, contact;
+  for(const point of points){
+    const dx=point[0]-center,dy=point[1]-center;
+    const facing=(dx*nx+dy*ny)/(Math.hypot(dx,dy)||1);
+    if(facing>alignment){alignment=facing;contact=point;}
+  }
+  const [x,y]=contact;
+  const scale=size/512;
+  const [color,kind]=accent;
+  if(kind==='fire')paintFireBurst(ctx,x,y,nx,ny,power,age,scale);
+  else paintElementBurst(ctx,x,y,nx,ny,power,age,scale,color,kind);
+}
+
+function paintElementBurst(ctx,x,y,nx,ny,power,age,scale,color,kind) {
+  const rgb=`${color>>16},${color>>8&255},${color&255}`;
+  const light=kind==='light', vapor=kind==='mist'||kind==='dust';
+  const fade=(1-age)**1.5*power;
+  const flash=Math.max(0,1-age*3)*power;
+  softLight(ctx,x+nx*9*scale,y+ny*9*scale,35*scale,rgb,flash*.65);
+  for(let i=0;i<10;i++){
+    const spread=(signal(61,i)-.5)*82*age*scale;
+    const reach=(8+signal(62,i)*72*age)*scale;
+    const px=x+nx*reach-ny*spread, py=y+ny*reach+nx*spread;
+    if(vapor){
+      softLight(ctx,px,py,(10+24*age)*scale,rgb,fade*.56);
+      continue;
+    }
+    if(light)softLight(ctx,px,py,12*scale,rgb,fade*.9);
+    const radius=(1.8+3*signal(63,i))*scale;
+    ctx.save();
+    ctx.translate(px,py);
+    ctx.rotate(Math.atan2(ny,nx)+i*.9+age*2);
+    ctx.fillStyle=`rgba(${rgb},${fade})`;
+    ctx.beginPath();
+    if(kind==='shard'){
+      ctx.moveTo(radius*2,0);
+      ctx.lineTo(-radius,-radius*.55);
+      ctx.lineTo(-radius*.5,radius*.7);
+    }else if(kind==='spark'){
+      ctx.moveTo(radius*2.7,0);
+      ctx.lineTo(-radius,radius*.6);
+      ctx.lineTo(-radius*.3,0);
+      ctx.lineTo(-radius*2.1,-radius*.7);
+    }else{
+      const leaf=kind==='leaf', drop=kind==='droplet';
+      ctx.ellipse(0,0,radius*(leaf ? 1.8 : drop ? 1.35 : 1),radius*(leaf ? .55 : drop ? .72 : 1),0,0,tau);
+    }
+    ctx.closePath();
+    ctx.fill();
+    ctx.restore();
+  }
+}
+
+function paintFireBurst(ctx,x,y,nx,ny,power,age,scale) {
+  const flare=Math.max(0,1-age*3)**2*power;
+  if(flare){
+    softLight(ctx,x+nx*21*scale,y+ny*21*scale,48*scale,'255,106,21',flare*.88);
+    softLight(ctx,x+nx*12*scale,y+ny*12*scale,25*scale,'255,224,145',flare);
+  }
+  for(let i=0;i<6;i++){
+    const drift=(signal(51,i)-.5)*42*age*scale;
+    const spread=(10+signal(52,i)*38*age)*scale;
+    const sx=x+nx*spread-ny*drift;
+    const sy=y+ny*spread+nx*drift-age*42*scale;
+    softLight(ctx,sx,sy,(12+30*age)*scale,'117,106,100',Math.sin(age*Math.PI)*power*.40);
+  }
+  for(let i=0;i<13;i++){
+    const out=(10+signal(53,i)*76*age)*scale;
+    const scatter=(signal(54,i)-.5)*91*age*scale;
+    const sx=x+nx*out-ny*scatter;
+    const sy=y+ny*out+nx*scatter+age*(age*21-25)*scale;
+    const spark=(1-age)**2*power;
+    softLight(ctx,sx,sy,7*scale,'255,105,24',spark*.7);
+    ctx.fillStyle=`rgba(255,215,132,${spark})`;
+    ctx.beginPath();
+    ctx.arc(sx,sy,(1.2+signal(55,i)*1.8)*scale,0,tau);
+    ctx.fill();
+  }
 }
