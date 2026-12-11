@@ -30,6 +30,27 @@ function unpack(buffer) {
   while(v.getUint32(pos,true)===0x04034b50){assert.equal(v.getUint16(pos+8,true),0);const length=v.getUint32(pos+18,true),nameLength=v.getUint16(pos+26,true),extra=v.getUint16(pos+28,true);const name=new TextDecoder().decode(buffer.slice(pos+30,pos+30+nameLength));const start=pos+30+nameLength+extra;result[name]=buffer.slice(start,start+length);pos=start+length;}
   assert.equal(v.getUint32(pos,true),0x02014b50);assert.equal(v.getUint32(buffer.length-22,true),0x06054b50);return result;
 }
+test('Campaign ZIPs leave pending and reviewed GM Inbox records in the source world',async()=>{
+  const w=world();
+  const packet={recipientId:'gm',cipher:'PRIVATE-ENVELOPE'};
+  w.collections.journal.push(
+    w.doc('JournalEntry','incoming',{flags:{'adventurers-tome':{type:'private-vault-inbox',vaultInboxV1:packet}}}),
+    w.doc('JournalEntry','reviewed',{flags:{'adventurers-tome':{vaultInboxV1:packet,vaultInboxDecisionV1:{gm:{accepted:true}}}}})
+  );
+  w.pack.getDocuments=async()=>[w.doc('Adventure','adventure',{journal:[
+    {_id:'normal',name:'Adventure journal'},w.collections.journal.at(-1).raw
+  ]})];
+  const before=JSON.stringify(w.collections.journal);
+  const snapshot=await w.api.analyze({types:['JournalEntry'],packs:['world.library']});
+  assert.deepEqual(Array.from(snapshot.documents,row=>row.sourceUuid),['JournalEntry.history','Adventure.adventure']);
+  assert.equal(snapshot.documents[1].sourceData.journal.length,1);
+  const {blob}=await w.api.exportPackage(snapshot);
+  for(const bytes of Object.values(unpack(new Uint8Array(await blob.arrayBuffer())))) {
+    assert.doesNotMatch(new TextDecoder().decode(bytes),/PRIVATE-ENVELOPE|JournalEntry\.(incoming|reviewed)/);
+  }
+  assert.equal(JSON.stringify(w.collections.journal),before);
+  assert.equal(w.stats().writes,0);
+});
 test('Analysis preserves canonical sources, unknown system fields, scene data and GM ownership without writes',async()=>{
   const w=world(),before=JSON.stringify(w.collections),s=await w.api.analyze();
   assert.equal(JSON.stringify(w.collections),before);assert.equal(w.stats().writes,0);

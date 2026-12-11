@@ -2,7 +2,7 @@
 
 A campaign workspace for Foundry VTT.
 
-The current stable release is **2.1.16**. See [release notes and upgrade instructions](docs/V2.1.16_STABLE_RELEASE.md).
+The current stable release is **2.1.17**. See [release notes and upgrade instructions](docs/V2.1.17_STABLE_RELEASE.md).
 
 [Svensk manual](docs/MANUAL.md) · [English manual](docs/MANUAL-EN.md)
 

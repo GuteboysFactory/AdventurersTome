@@ -3,6 +3,15 @@
   <nav class="at-migration-tabs" aria-label="Migration workflow"><button type="button" data-action="showImport" class="{{#if isImport}}is-active{{/if}}" aria-pressed="{{isImport}}" {{#if busy}}disabled{{/if}}>Import</button><button type="button" data-action="showExport" class="{{#if isExport}}is-active{{/if}}" aria-pressed="{{isExport}}" {{#if busy}}disabled{{/if}}>Export</button></nav>
   {{#if isGM}}
   {{#if error}}<p class="at-migration-error" role="alert">{{error}}</p>{{/if}}
+  {{#if isExport}}{{#if isCampaignExport}}{{#if pendingGmNotes}}
+  <div class="at-migration-error" role="group" aria-labelledby="at-migration-pending-gm-notes">
+    <p id="at-migration-pending-gm-notes" role="status">GM Inbox has {{pendingGmNotes.total}} incoming records awaiting review. {{#if pendingGmNotes.own}}Your inbox has {{pendingGmNotes.own}} to review.{{else}}The records are addressed to another GM.{{/if}} Ignored records stay in the source world.</p>
+    <div class="at-migration-actions">
+      {{#if pendingGmNotes.own}}<button type="button" class="at-migration-primary" data-action="openPendingGmNotes" {{#if busy}}disabled{{/if}}>Review in GM Inbox</button>{{/if}}
+      <button type="button" data-action="ignorePendingGmNotes" {{#if busy}}disabled{{/if}}>Ignore for this export</button>
+    </div>
+  </div>
+  {{/if}}{{/if}}{{/if}}
   <section data-migration-panel="import" {{#unless isImport}}hidden{{/unless}}><h2>Import</h2><p>Import into <strong>{{targetWorld}}</strong>. Campaign ZIPs create GM-only copies. Text and Tome packages offer reviewed Create, Update or Skip choices.</p>
     <details {{#unless hasPackage}}open{{/unless}}><summary>Choose a file or paste content</summary>
     <h3>1. Choose your file</h3><input type="file" name="migrationPackage" accept=".zip,.md,.markdown,.txt,.json" {{#if busy}}disabled{{/if}}>
@@ -82,6 +91,7 @@
   {{#if hasAnalysis}}
     <section><h2>Export preview</h2><p><strong>{{manifest.source.worldName}}</strong> · {{manifest.source.systemId}} {{manifest.source.systemVersion}} · Foundry {{manifest.source.foundryVersion}}</p>
     <p><strong>{{manifest.totalDocuments}} documents selected.</strong> Actor and Item data is preserved in the ZIP; target compatibility is checked when importing.</p>
+    {{#if skipPendingGmNotes}}<p class="at-migration-notice">Incoming GM Inbox records will stay in the source world.</p>{{/if}}
     <h3>3. Download your ZIP</h3><button class="at-migration-primary" type="button" data-action="download" {{#unless canDownload}}disabled{{/unless}}>Download Export ZIP</button>
     <details><summary>Technical export details</summary>
     <div class="at-migration-counts"><span>{{ready}} Ready</span><span>{{needsReview}} Needs review</span><span>{{unmapped}} Unmapped</span><span>{{unsupported}} Unsupported</span><span>{{unresolved}} Unresolved references</span><span>{{assets}} Media references</span></div>

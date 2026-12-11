@@ -1,8 +1,8 @@
 # Adventurer’s Tome user manual
 
-[Svenska](MANUAL.md) · [English reference](MANUAL-REFERENCE-EN.md) · [Release notes](V2.1.16_STABLE_RELEASE.md)
+[Svenska](MANUAL.md) · [English reference](MANUAL-REFERENCE-EN.md) · [Release notes](V2.1.17_STABLE_RELEASE.md)
 
-This manual covers stable Tome 2.1.16 on Foundry 13.351. Click the question mark in Tome for language selection, full-text search, quick guides and tutorials.
+This manual covers stable Tome 2.1.17 on Foundry 13.351. Click the question mark in Tome for language selection, full-text search, quick guides and tutorials.
 
 ## Contents
 
@@ -381,7 +381,7 @@ node scripts/serve-foundry-world-backup.mjs "Foundry app directory" "Source user
 
 **Move campaign** transfers selected campaign content. The server copy includes Realm Guard's private Notes store when you specify it in the command. Older campaign ZIPs may contain notes on Actor documents that the Notes prototype blocks during import. Keep the original if an affected document needs review.
 
-1. Back up the Foundry world. Use **Import & Export → Move campaign** or the matching migration tool to export the supported campaign ZIP.
+1. Back up the Foundry world. Use **Import & Export → Move campaign** to export the campaign ZIP. If incoming GM notes stop the preview, choose **Review in GM Inbox** to review records addressed to you, then return and select **Preview Export** again. Choose **Ignore for this export** to continue with the pending records available for later review in the source world.
 2. Open the receiving world, load the ZIP and review mapped users, permissions, links and media. Resolve ambiguous account and content mappings before applying.
 3. Use a separate private export where you need GM Notes and Vault content. A player-safe package is intended for sharing. A full private archive can contain readable secrets.
 4. After import, verify key scenes, sessions and links as a GM and player. If interrupted, continue using the recorded result so existing imports can be recognized.

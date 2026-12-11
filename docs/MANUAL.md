@@ -1,6 +1,6 @@
 # Adventurer’s Tome – användarmanual
 
-**Dokumenterad stabil version** är 2.1.16. **Foundry-baslinjen** är 13.351. Menynamnen följer det engelska gränssnittet. [Versionsinformation för 2.1.16](V2.1.16_STABLE_RELEASE.md)
+**Dokumenterad stabil version** är 2.1.17. **Foundry-baslinjen** är 13.351. Menynamnen följer det engelska gränssnittet. [Versionsinformation för 2.1.17](V2.1.17_STABLE_RELEASE.md)
 
 [English](MANUAL-EN.md) · [Svensk fördjupning](MANUAL-REFERENS.md)
 
@@ -423,7 +423,7 @@ node scripts/serve-foundry-world-backup.mjs "Foundrys appmapp" "Källans använd
 
 **Move campaign** överför valt kampanjmaterial. Realm Guards privata Notes-lagring ingår i serverkopian när den anges i kommandot. Äldre kampanj-ZIP:ar kan innehålla anteckningar på karaktärsdokument som Notes-prototypen stoppar vid import. Behåll originalet om ett sådant dokument behöver granskas.
 
-1. Exportera ett kampanjpaket från källvärlden. Säkerhetskopiera båda världarna.
+1. Exportera ett kampanjpaket från källvärlden. Säkerhetskopiera båda världarna. Om oöppnade GM-anteckningar stoppar förhandsvisningen, välj **Review in GM Inbox** för att granska de som skickats till dig. Gå sedan tillbaka och välj **Preview Export** igen. Med **Ignore for this export** kan du fortsätta direkt och låta väntande anteckningar ligga kvar i källvärlden för senare granskning.
 2. Öppna paketet i destinationsvärlden. Granska dokumenttyper, spelarkonton, ägarskap, mappar, medier och länkar innan du godkänner kopiorna. Kontrollera rapporten för sådant som inte gick att mappa.
 3. Vid konvertering använder du en verifierad adapter för käll- och målsystem. TAF 3.1/3.2 till Realm Guard är ett dokumenterat exempel. Okända regler eller fält kan ligga kvar som källunderlag. Vid brutna kontaktlänkar kan GM matcha varje roll med rätt identitet.
 4. Vid avbrott granskar du vad som redan har sparats och fortsätter via importflödet. Källvärlden finns kvar, så du kan jämföra kopiorna mot originalen. [Migreringens omfattning och stöd](V1.9_STABLE_RELEASE.md)

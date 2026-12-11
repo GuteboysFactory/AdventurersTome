@@ -1,3 +1,8 @@
+## 2.1.17
+
+- Review incoming GM notes from the campaign export warning, or proceed with the current export and keep the pending records in the source world.
+- See [the 2.1.17 release notes](docs/V2.1.17_STABLE_RELEASE.md).
+
 ## 2.1.16
 
 - Download a world data ZIP without private Tome GM Notes or Vault attachments. Server administrators can grant download access to specific Assistant Gamemaster accounts.

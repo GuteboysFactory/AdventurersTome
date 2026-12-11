@@ -23,6 +23,10 @@ globalThis.ATTestAI.assertEnabled();
   }
   const check = signal => { if(signal?.aborted)throw new DOMException('Migration analysis cancelled.', 'AbortError'); };
   function assertGM(env) { if(!env.user()?.isGM)throw Error('Only a GM can use the Migration Toolkit.'); }
+  function isGmInbox(raw) {
+    const flags=raw?.flags?.[ID];
+    return flags?.type==='private-vault-inbox'||Boolean(flags?.vaultInboxV1);
+  }
   function isChronicle(raw) {
     if(!raw||typeof raw!=='object')return false;
     const f=raw.flags?.[ID];
@@ -119,6 +123,8 @@ globalThis.ATTestAI.assertEnabled();
       async function collect(doc,type,packId=null) {
         check(signal);assertGM(env);
         const raw=clone(doc.toObject());
+        if(isGmInbox(raw))return;
+        if(type==='Adventure'&&Array.isArray(raw.journal))raw.journal=raw.journal.filter(entry=>!isGmInbox(entry));
         const uuid=doc.uuid||`${packId?'Compendium.'+packId+'.':type+'.'}${raw._id}`;
         if(systemLibraryCopy(raw)){excluded.push({sourceUuid:uuid,reason:'System-library copy created by an earlier migration; not active campaign data.'});return;}
         if(isChronicle(raw)){excluded.push({sourceUuid:uuid,reason:'Player Chronicle data requires owner-aware migration in qa.3.'});return;}

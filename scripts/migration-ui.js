@@ -10,6 +10,16 @@ import './migration-portraits.js';
   const ID='adventurers-tome';
   const gm=()=>{if(!game.user?.isGM)throw Error('Only a GM can use the Migration Toolkit.');};
   const api=()=>globalThis.ATTestAI.modules.get(ID)?.api;
+  function pendingGmNotes() {
+    let total=0,own=0;
+    for(const journal of game.journal?.contents||[]) {
+      const packet=journal.getFlag(ID,'vaultInboxV1');
+      if(!packet||journal.getFlag(ID,'vaultInboxDecisionV1')?.[packet.recipientId])continue;
+      total++;
+      if(packet.recipientId===game.user.id)own++;
+    }
+    return total?{total,own}:null;
+  }
   async function restoreMedia({assets,files,packageId,signal,progress}) {
     gm();
     const Picker=foundry.applications.apps.FilePicker.implementation||foundry.applications.apps.FilePicker;
@@ -67,6 +77,7 @@ import './migration-portraits.js';
   class TomeMigrationApp extends HandlebarsApplicationMixin(ApplicationV2) {
     static DEFAULT_OPTIONS={id:'tome-migration-toolkit',classes:['at-migration'],window:{title:'Tome Import & Export',resizable:true},position:{width:950,height:760},actions:{
       prepareTaf:function(){return this.prepareTaf();},analyzeImported:function(){return this.analyzeImported();},restoreGmPrivate:function(){return this.restoreGmPrivate();},
+      openPendingGmNotes:function(){return this.openPendingGmNotes();},ignorePendingGmNotes:function(){return this.analyze({skipPending:true});},
       applyContent:function(){return this.applyContent();},undoContent:function(){return this.undoContent();},clearHistory:function(){return this.clearHistory();},downloadContent:function(){return this.downloadContent();},copyContent:function(){return this.downloadContent(true);},personalImport:function(){return this.personalImport();},personalExport:function(){return this.personalExport();},
       showImport:function(){return this.switchTab('import');},showExport:function(){return this.switchTab('export');},analyze:function(){return this.analyze();},download:function(){return this.download();},downloadFullWorld:function(){return this.downloadFullWorld();},cancel:function(){this.controller?.abort();},loadPackage:function(){return this.loadPackage();},reviewImport:function(){return this.reviewImport();},executeImport:function(){return this.executeImport();},reuseMappings:function(){return this.reuseMappings();},importReady:function(){return this.importReady();},unknownNpc:function(){return this.classifyUnknown('npc');},unknownCharacter:function(){return this.classifyUnknown('character');},toggleMappings:function(){return this.toggleMappings();},editContacts:function(_event,button){this.contactEditSource=button.dataset.contactSource;this.contactEditPinned=true;return this.render({force:true});}
     }};
@@ -94,7 +105,7 @@ import './migration-portraits.js';
         types:inventory.types.map(row=>({...row,selected:this.selection.types.includes(row.type)})),
         packs:inventory.packs.map(row=>({...row,selected:this.selection.packs.includes(row.id)})),excludedPacks:inventory.excludedPacks,targetSystem:this.selection.targetSystem,
         includeMedia:this.selection.mediaMode==='include',manifest:m,
-        canIncludeWorldGmNotes:game.user.hasRole?.('GAMEMASTER',{exact:true})===true,
+        canIncludeWorldGmNotes:game.user.hasRole?.('GAMEMASTER',{exact:true})===true,pendingGmNotes:this.pendingGmNotes,skipPendingGmNotes:this.skipPendingGmNotes,
         ready:this.snapshot?.documents.filter(row=>row.status==='ready').length||0,
         needsReview:this.snapshot?.documents.filter(row=>row.status==='needs-review').length||0,
         unmapped:m?.unmappedEntries.length||0,unsupported:m?.unsupportedEntries.length||0,unresolved:m?.unresolvedEntries.length||0,
@@ -124,25 +135,41 @@ import './migration-portraits.js';
     }
     async run(callback) {
       gm();if(this.busy)return;
-      this.capture();this.busy=true;this.error='';this.accountMappingNeedsReview=false;this.controller=new AbortController();
+      this.capture();this.busy=true;this.error='';this.pendingGmNotes=null;this.accountMappingNeedsReview=false;this.controller=new AbortController();
       await this.render({force:true});
       try {await callback(this.controller.signal);}catch(error){if(error.code==='TOME_ACCOUNT_MAPPING')this.accountMappingNeedsReview=true;if(error.partialResult){this.importResult={...error.partialResult,partial:true};this.error=`${error.message} ${this.importResult.created.length} target copies remain; ${this.importResult.relationshipsPending?"PC Relationships still need restoring; retry resumes the contact step.":this.importResult.privateDataPending?"GM data or account permissions still need restoring.":`${this.importResult.remaining} copies still need importing.`} Retry reads existing saved copies; source documents are unchanged.`;globalThis.ui?.notifications?.error?.(this.error,{permanent:true});}else this.error=error.name==='AbortError'?'Cancelled. Source world is unchanged.':error.message;}
       finally {this.busy=false;this.controller=null;if(this.rendered)await this.render({force:true});}
     }
-    async analyze() {
-      if(this.exportKind==='campaign'&&game.journal.contents.some(d=>{const packet=d.getFlag('adventurers-tome','vaultInboxV1');return packet&&!d.getFlag('adventurers-tome','vaultInboxDecisionV1')?.[packet.recipientId];}))return this.run(async()=>{throw Error('Incoming GM notes must be reviewed by their recipient before making a campaign export. The encrypted incoming records have been kept.');});
+    async openPendingGmNotes() {
+      gm();
+      if(this.busy||!this.pendingGmNotes?.own)return;
+      try {await api().privateVaultWorkspace.open({inbox:true});}
+      catch(error){globalThis.ui?.notifications?.error?.(error.message);}
+    }
+    async analyze({skipPending=false}={}) {
       this.capture();if(this.exportKind!=='campaign')return this.run(async()=>{const data=this.exportKind==='gm-private'?await AdventurersTomeGmPrivateTransfer.exportWithMedia(privateEnv()):api().transfer.content.exportContent(this.exportKind);this.jsonExport={kind:this.exportKind,bytes:new TextEncoder().encode(JSON.stringify(data)).length};});
-      return this.run(async signal=>{this.snapshot=null;this.exportResult=null;this.snapshot=await api().migration.analyze({...this.selection,signal,progress:row=>this.progress(row)});});
+      return this.run(async signal=>{
+        this.snapshot=null;
+        this.exportResult=null;
+        this.skipPendingGmNotes=false;
+        this.pendingGmNotes=skipPending?null:pendingGmNotes();
+        if(this.pendingGmNotes)return;
+        this.snapshot=await api().migration.analyze({...this.selection,signal,progress:row=>this.progress(row)});
+        this.skipPendingGmNotes=skipPending;
+      });
     }
     async download() {
       const previous=JSON.stringify(this.selection);
       return this.run(async signal=>{
         if(previous!==JSON.stringify(this.selection)){this.snapshot=null;throw Error('Selection changed. Analyze again before exporting.');}
         if(!this.snapshot)throw Error('Analyze first.');
+        this.pendingGmNotes=this.skipPendingGmNotes?null:pendingGmNotes();
+        if(this.pendingGmNotes){this.snapshot=null;return;}
         const result=await api().migration.exportPackage(this.snapshot,{signal,progress:row=>this.progress(row)});gm();
         if(signal.aborted)throw new DOMException('Cancelled','AbortError');
         this.exportResult=result;
         const link=document.createElement('a'),url=URL.createObjectURL(result.blob);link.href=url;link.download=`tome-migration-${game.world.id.replace(/[^a-z0-9_-]/gi,'_')}.zip`;link.click();setTimeout(()=>URL.revokeObjectURL(url),60000);
+        this.skipPendingGmNotes=false;
       });
     }
     async downloadFullWorld() {
