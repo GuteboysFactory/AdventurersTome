@@ -1,3 +1,9 @@
+## 2.1.20
+
+- Draw Token Builder animations on the map over a transparent PNG, avoiding the opaque square some clients showed around WebM tokens.
+- Retain the saved effect for existing Tome WebM tokens when their artwork settings and still image are available.
+- See [the 2.1.20 release notes](docs/V2.1.20_STABLE_RELEASE.md).
+
 ## 2.1.19
 
 - Replace the ownership map of automatically managed contact journals using Foundry v14's document update operator. Explicit GM overrides are preserved.

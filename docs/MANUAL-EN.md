@@ -1,8 +1,8 @@
 # Adventurer’s Tome user manual
 
-[Svenska](MANUAL.md) · [English reference](MANUAL-REFERENCE-EN.md) · [Release notes](V2.1.19_STABLE_RELEASE.md)
+[Svenska](MANUAL.md) · [English reference](MANUAL-REFERENCE-EN.md) · [Release notes](V2.1.20_STABLE_RELEASE.md)
 
-This manual covers stable Tome 2.1.19 on Foundry 13.351. Click the question mark in Tome for language selection, full-text search, quick guides and tutorials.
+This manual covers stable Tome 2.1.20 on Foundry 13.351. Click the question mark in Tome for language selection, full-text search, quick guides and tutorials.
 
 ## Contents
 
@@ -106,7 +106,7 @@ The **Shape** menu groups 90 additional frames by theme, including **Woodland**,
 
 For **Circle**, enable **Fit to token edges** to bring the ring to the sides of the square. Turn it off to restore your chosen diameter. Animated effects can extend past the square while the token keeps its grid size. The square outline stays hidden on hover and selection.
 
-Under **Frame animation**, choose **Ember ring** for low flames or **Burning ring** for fuller flames. Both rise from the outer edge of the frame. The 22 effects are grouped under **Elements**, **Light and nature**, and **Shadow and magic**. Examples include **Ghostly Light**, **Holy Aura**, **Death Shadow**, **Sickness**, and **Angry**. Adjust **Animation strength** to make the effect more subtle or pronounced. **100%** is the default. **Save token** saves an animated WebM and a still image for views that display a picture.
+Under **Frame animation**, choose **Ember ring** for low flames or **Burning ring** for fuller flames. Both rise from the outer edge of the frame. The 22 effects are grouped under **Elements**, **Light and nature**, and **Shadow and magic**. Examples include **Ghostly Light**, **Holy Aura**, **Death Shadow**, **Sickness**, and **Angry**. Adjust **Animation strength** to make the effect more subtle or pronounced. **100%** is the default. **Save token** saves a transparent PNG and the effect settings. Tome draws the animation around the token on the map.
 
 Use **Token size on the map** to set width and height in grid squares for new placements. Check **Resize placed tokens when saving** to resize existing tokens that receive the new artwork.
 

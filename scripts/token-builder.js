@@ -1,5 +1,6 @@
 import {filePickerClass,dialogV2Class} from './foundry-platform.js';
-import {FRAME_EFFECT_GROUPS, MAX_FRAME_BAND_WIDTH, MAX_FRAME_DIAMETER, MIN_FRAME_BAND_WIDTH, MIN_FRAME_DIAMETER, TOKEN_PREVIEW_SIZE, TOKEN_SHAPES, TOKEN_ART_FLAG, TOKEN_ART_ROTATION_PATH, TOKEN_SIZE, actorArtworkUpdate, actorFullArtwork, actorHomeArtwork, actorPortraitArtwork, defaultTokenLockRotation, normalizeTokenArt, paintToken, placedTokenArtworkUpdates, recordToken, tokenArtState, tokenFrameScale, tokenGridSize} from './token-art.mjs';
+import {FRAME_EFFECT_GROUPS, MAX_FRAME_BAND_WIDTH, MAX_FRAME_DIAMETER, MIN_FRAME_BAND_WIDTH, MIN_FRAME_DIAMETER, TOKEN_PREVIEW_SIZE, TOKEN_SHAPES, TOKEN_ART_FLAG, TOKEN_ART_ROTATION_PATH, TOKEN_SIZE, actorArtworkUpdate, actorFullArtwork, actorHomeArtwork, actorPortraitArtwork, defaultTokenLockRotation, loadTokenImage, normalizeTokenArt, paintToken, placedTokenArtworkUpdates, tokenArtState, tokenFrameScale, tokenGridSize} from './token-art.mjs';
+import './token-frame-canvas.js';
 import {FRAME_MATERIALS, FRAME_ORNAMENTS, FRAME_ORNAMENT_SLOTS, applyFrameMaterial, loadFrameArtwork} from './token-frame-materials.mjs';
 import {FRAME_SILHOUETTES} from './token-frame-shapes.mjs';
 import {FRAME_ANIMATION_DURATION} from './token-frame-effects.mjs';
@@ -87,28 +88,18 @@ async function uploadArt(Picker, directory, file) {
   return path;
 }
 
-function bitmap(src) {
-  return new Promise((resolve,reject) => {
-    const image = new Image();
-    image.crossOrigin = 'anonymous';
-    image.onload = () => image.naturalWidth && image.naturalHeight ? resolve(image) : reject(Error('This image is empty.'));
-    image.onerror = () => reject(Error('The image could not be loaded. Choose a Foundry image or a local file.'));
-    image.src = src;
-  });
-}
-
 function png(canvas) {
   return new Promise((resolve,reject) => canvas.toBlob(blob => blob ? resolve(blob) : reject(Error('Could not export this image as PNG.')), 'image/png'));
 }
 
-async function syncPlacedTokenArtwork(actor, state, output, lockRotation, owner, world, replaceCustom, poster, gridSize, textureScale) {
+async function syncPlacedTokenArtwork(actor, state, output, lockRotation, owner, world, replaceCustom, gridSize, textureScale, canvasAnimation) {
   const failures=new Set();
   for (const scene of game.scenes.contents) {
     if (game.user.id!==owner || game.world.id!==world || game.actors.get(actor.id)!==actor || actor.prototypeToken?.texture?.src!==output) {
       throw Error('The Actor or token artwork changed before all scenes could be updated.');
     }
     const updates=placedTokenArtworkUpdates(scene.tokens.contents,actor.id,state.tokenTexture,output,lockRotation,
-      {replaceCustom,poster,gridSize,textureScale,previousTextureScale:state.textureScale});
+      {replaceCustom,gridSize,textureScale,previousTextureScale:state.textureScale,canvasAnimation});
     if (!updates.length) continue;
     const permitted=scene.canUserModify(game.user,'update') ? updates : updates.filter(update=>scene.tokens.get(update._id)?.canUserModify(game.user,'update'));
     if (permitted.length!==updates.length) failures.add(scene.id);
@@ -119,20 +110,17 @@ async function syncPlacedTokenArtwork(actor, state, output, lockRotation, owner,
   if (failures.size) ui.notifications.warn(`Actor and prototype saved. Some placed tokens could not be updated in ${failures.size} scene(s).`);
 }
 
-async function saveActorArtwork(actor,state,{full,output,poster,textureScale},design,{portrait,lockRotation,replacePlaced,fullArtwork,owner,world,gridSize,resizePlaced}) {
+async function saveActorArtwork(actor,state,{full,output,poster,textureScale,canvasAnimation},design,{portrait,lockRotation,replacePlaced,fullArtwork,owner,world,gridSize,resizePlaced}) {
   const sizeChanged=gridSize&&(gridSize.width!==state.gridSize.width||gridSize.height!==state.gridSize.height);
-  const patch=actorArtworkUpdate({mode:portrait?'portrait':'token',source:full,output,poster,design,lockRotation,fullArtwork:fullArtwork||full,gridSize:sizeChanged?gridSize:undefined,textureScale});
-  const animated=!portrait&&/\.webm(?:$|[?#])/i.test(output);
-  if (!portrait&&state.ringTexture) patch['prototypeToken.ring.subject.texture']=animated?poster:output;
-  // Foundry's Dynamic Ring uses a separate image-only subject. The exported
-  // animation already contains the Tome frame and plays through the token texture.
-  if (animated&&state.ringEnabled) patch['prototypeToken.ring.enabled']=false;
+  const patch=actorArtworkUpdate({mode:portrait?'portrait':'token',source:full,output,poster,design,lockRotation,fullArtwork:fullArtwork||full,gridSize:sizeChanged?gridSize:undefined,textureScale,canvasAnimation});
+  if (!portrait&&state.ringTexture) patch['prototypeToken.ring.subject.texture']=output;
+  if (canvasAnimation&&state.ringEnabled) patch['prototypeToken.ring.enabled']=false;
   // Older Realm Guard builds restore the old portrait at login when its legacy mode is token.
   if (game.system.id==='realm-guard' && actor.flags?.['realm-guard']?.portraitMode==='token') patch['flags.realm-guard.portraitMode']='original';
   await actor.update(patch);
   if (portrait) return;
   if (actor.prototypeToken?.texture?.src!==output) throw Error('Foundry did not save the token image.');
-  try { await syncPlacedTokenArtwork(actor,state,output,lockRotation,owner,world,replacePlaced,poster,resizePlaced?gridSize:undefined,textureScale); }
+  try { await syncPlacedTokenArtwork(actor,state,output,lockRotation,owner,world,replacePlaced,resizePlaced?gridSize:undefined,textureScale,canvasAnimation); }
   catch (error) {ui.notifications.warn(`Prototype saved. Placed tokens were not updated: ${error.message}`);}
 }
 
@@ -254,22 +242,20 @@ async function openTokenBuilder(input,{portrait=false,file}={}) {
         try {
           authorize();
           if (lastUpload?.key!==uploadKey) {
-            const animated=!portrait && design.frame.effect!=='none';
-            const separatePoster=!portrait&&(animated||game.system.id==='realm-guard');
-            const posterCanvas=animated?canvas.ownerDocument.createElement('canvas'):canvas;
+            const canvasAnimation=!portrait && design.frame.effect!=='none';
+            const separatePoster=!portrait&&!canvasAnimation&&game.system.id==='realm-guard';
+            const posterCanvas=canvasAnimation?canvas.ownerDocument.createElement('canvas'):canvas;
             let textureScale=1;
-            if(animated){
-              textureScale=paintToken(posterCanvas,image,design.framing,design.frame,0,artwork);
+            if(canvasAnimation){
+              textureScale=paintToken(posterCanvas,image,design.framing,design.frame,0,artwork,{animation:false});
             }
             const posterBlob=await png(posterCanvas);
-            const outputBlob=animated?await recordToken(posterCanvas,image,design,{artwork}):posterBlob;
             const directory=game.user.isGM?await artDirectory(Picker):artworkDirectory(world,owner);
             const stamp=`${actor.id}-${foundry.utils.randomID()}`;
             const full=localFile ? await uploadArt(Picker,directory,new File([localFile],`${stamp}-source.${localFile.type.split('/')[1].replace('jpeg','jpg')}`,{type:localFile.type})) : source;
-            const extension=animated?'webm':'png';
-            const output=await uploadArt(Picker,directory,new File([outputBlob],`${stamp}-${name}.${extension}`,{type:outputBlob.type}));
+            const output=await uploadArt(Picker,directory,new File([posterBlob],`${stamp}-${name}.png`,{type:'image/png'}));
             const poster=separatePoster?await uploadArt(Picker,directory,new File([posterBlob],`${stamp}-poster.png`,{type:'image/png'})):'';
-            lastUpload={key:uploadKey,full,output,poster,textureScale};
+            lastUpload={key:uploadKey,full,output,poster,textureScale,canvasAnimation};
           }
           authorize();
           const savedFullArtwork=portrait&&(localFile||source!==initialSource)?lastUpload.full:fullArtwork;
@@ -404,7 +390,7 @@ async function openTokenBuilder(input,{portrait=false,file}={}) {
       error.textContent=path?'Loading image…':'Choose an image to start.';
       if (!path) return;
       try {
-        const loaded=await bitmap(path);
+        const loaded=await loadTokenImage(path);
         if(closed||request!==imageRequest)return;
         image=loaded;source=path;localFile=file;
         await refreshArtwork();

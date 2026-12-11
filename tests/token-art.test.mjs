@@ -229,6 +229,21 @@ test('only the prototype texture and rotation are changed by the token patch',()
   assert.ok(Object.keys(patch).every(key=>/^prototypeToken\.(texture\.|lockRotation$)/.test(key)));
 });
 
+test('canvas animation saves the PNG and retains the animation margin across rebuilds',()=>{
+  const design=normalizeTokenArt({}, {material:'gold',shape:'circle',effect:'fire',fitToEdges:true});
+  const patch=actorArtworkUpdate({mode:'token',source:'full.png',output:'base.png',design,textureScale:1.75,canvasAnimation:true});
+  const scope='flags.adventurers-tome.tokenArtV1';
+  assert.equal(patch['prototypeToken.texture.src'],'base.png');
+  assert.equal(patch[scope+'.tokenPoster'],null);
+  assert.deepEqual(patch[scope+'.canvasAnimation'],{image:'base.png',textureScale:1.75});
+  const actor={prototypeToken:{texture:{src:'base.png'}},flags:{'adventurers-tome':{tokenArtV1:{...design,canvasAnimation:patch[scope+'.canvasAnimation']}}}};
+  assert.equal(tokenArtState(actor).textureScale,1.75);
+  const placed=[{id:'matching',actorId:'a',texture:{src:'base.png',scaleX:1.75,scaleY:3.5},ring:{enabled:true}},
+    {id:'custom',actorId:'a',texture:{src:'custom.png'}}];
+  assert.deepEqual(placedTokenArtworkUpdates(placed,'a','base.png','next.png',true,{canvasAnimation:true,textureScale:1.5,previousTextureScale:1.75}),
+    [{_id:'matching','texture.src':'next.png',lockRotation:true,'texture.scaleX':1.5,'texture.scaleY':3,'ring.enabled':false}]);
+});
+
 test('animated texture overflow preserves footprint and placed token scale overrides',()=>{
   const actor={prototypeToken:{texture:{src:'fire.webm'}},flags:{'adventurers-tome':{[TOKEN_ART_FLAG]:{
     tokenPoster:{video:'fire.webm',image:'poster.png',textureScale:1.75}

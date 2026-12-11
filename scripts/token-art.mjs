@@ -1,6 +1,6 @@
 import {FRAME_MATERIALS, FRAME_ORNAMENTS, FRAME_ORNAMENT_SLOTS, applyFrameMaterial, blendColor, tintedSilhouette, tokenFramePattern} from './token-frame-materials.mjs';
 import {FRAME_SILHOUETTES} from './token-frame-shapes.mjs';
-import {FRAME_ANIMATION_DURATION,FRAME_EFFECT_PADDING,paintFrameAnimation} from './token-frame-effects.mjs';
+import {FRAME_EFFECT_PADDING,paintFrameAnimation} from './token-frame-effects.mjs';
 
 const ID = "adventurers-tome";
 export const TOKEN_ART_FLAG = "tokenArtV1";
@@ -78,7 +78,8 @@ export function tokenArtState(actor,worldFrame) {
   const prototype = actor.prototypeToken;
   const tokenTexture = prototype?.texture?.src || legacy.tokenPortraitPath || '';
   const token = saved?.tokenPoster?.video===tokenTexture ? saved.tokenPoster.image || tokenTexture : tokenTexture;
-  const textureScale = saved?.tokenPoster?.video===tokenTexture ? saved.tokenPoster.textureScale : 1;
+  const textureScale = saved?.canvasAnimation?.image===tokenTexture ? saved.canvasAnimation.textureScale
+    : saved?.tokenPoster?.video===tokenTexture ? saved.tokenPoster.textureScale : 1;
   const source = actorFullArtwork(actor);
   const legacyFrame = legacy.tokenBuilderFraming ? LEGACY_FRAME : DEFAULT_FRAME;
   return {
@@ -112,16 +113,17 @@ export function savedActorDisplayArtwork(actor){
   return ['portrait','token'].includes(mode)?actor.img||'':'';
 }
 
-export function actorArtworkUpdate({mode,source,output,poster='',design,lockRotation=true,fullArtwork,gridSize,textureScale=1}){
+export function actorArtworkUpdate({mode,source,output,poster='',design,lockRotation=true,fullArtwork,gridSize,textureScale=1,canvasAnimation=false}){
   const flag=`flags.${ID}.${TOKEN_ART_FLAG}`;
   const common={img:poster||output,[flag+'.displayMode']:mode,[flag+'.source']:mode==='portrait'?fullArtwork:source};
   if(mode==='portrait')return {...common,[flag+'.portrait']:{image:output,source,framing:design.framing}};
   return {...common,...tokenTexturePatch(output,lockRotation,'prototypeToken.',textureScale),[TOKEN_ART_ROTATION_PATH]:lockRotation,[flag+'.framing']:design.framing,
     [flag+'.frame']:design.frame,[flag+'.tokenPoster']:poster?{video:output,image:poster,textureScale}:null,
+    [flag+'.canvasAnimation']:canvasAnimation?{image:output,textureScale}:null,
     ...(gridSize?{'prototypeToken.width':gridSize.width,'prototypeToken.height':gridSize.height}:{})};
 }
 
-export function placedTokenArtworkUpdates(tokens, actorId, previousTexture, output, lockRotation, {replaceCustom=false,poster="",gridSize,textureScale=1,previousTextureScale=1}={}) {
+export function placedTokenArtworkUpdates(tokens, actorId, previousTexture, output, lockRotation, {replaceCustom=false,poster="",gridSize,textureScale=1,previousTextureScale=1,canvasAnimation=false}={}) {
   return tokens.filter(token=>token.actorId===actorId && (replaceCustom || token.texture?.src===previousTexture))
     .map(token=>{
       const ring=(token._source??token).ring;
@@ -132,7 +134,7 @@ export function placedTokenArtworkUpdates(tokens, actorId, previousTexture, outp
       return {_id:token.id,'texture.src':output,lockRotation,
         ...(scaleRatio!==1?{'texture.scaleX':(token.texture?.scaleX??1)*scaleRatio,'texture.scaleY':(token.texture?.scaleY??1)*scaleRatio}:{}),
         ...(gridSize?{width:gridSize.width,height:gridSize.height}:{}),
-        ...(animated&&ring?.enabled?{'ring.enabled':false}:{}),
+        ...((animated||canvasAnimation)&&ring?.enabled?{'ring.enabled':false}:{}),
         ...(still&&ringTexture&&(replaceCustom||ringTexture===previousTexture)?{'ring.subject.texture':still}:{})};
     });
 }
@@ -407,7 +409,36 @@ function tokenCanvasSize(hasFrame,fitToEdges,scale,expansion,ornamentPadding,eff
   return TOKEN_SIZE+2*Math.ceil((expansion+Math.max(ornamentPadding,effectPadding))*maxScale+TOKEN_SIZE*(maxScale-1)/2);
 }
 
-export function paintToken(canvas,image,framing,frame,phase=0,artwork={}) {
+function paintEffect(ctx,frame,phase,silhouette,profile,opening,bandWidth,expansion,origin,scale,outputSize) {
+  ctx.save();
+  if(silhouette)traceSilhouette(ctx,silhouette);
+  else traceFrame(ctx,frame.shape,TOKEN_SIZE,opening);
+  ctx.rect(-origin/scale,-origin/scale,outputSize/scale,outputSize/scale);
+  ctx.clip("evenodd");
+  const points=profile
+    ? profile.outer.map((_,index)=>outerPoint(profile,index,expansion-1))
+    : perimeter(frame.shape,TOKEN_SIZE,opening-bandWidth);
+  paintFrameAnimation(ctx,frame.effect,TOKEN_SIZE,points,phase,(frame.effectStrength??100)/100);
+  ctx.restore();
+}
+
+export function paintTokenEffect(ctx,frame,phase,artwork={}) {
+  const silhouette=FRAME_SILHOUETTES[frame.shape];
+  const bandWidth=(silhouette?frame.illustratedBandWidth:frame.bandWidth)??frame.weight;
+  const expansion=Math.max(0,bandWidth-frame.weight);
+  const scale=tokenFrameScale(frame);
+  const size=ctx.canvas.width;
+  const origin=(size-TOKEN_SIZE*scale)/2;
+  const picture=silhouette&&artwork[frame.shape];
+  const profile=picture?artworkProfile(ctx,silhouette,picture):null;
+  ctx.save();
+  ctx.translate(origin,origin);
+  ctx.scale(scale,scale);
+  paintEffect(ctx,frame,phase,silhouette,profile,TOKEN_SIZE*.03+frame.weight,bandWidth,expansion,origin,scale,size);
+  ctx.restore();
+}
+
+export function paintToken(canvas,image,framing,frame,phase=0,artwork={}, {animation=true}={}) {
   const size=TOKEN_SIZE;
   const silhouette=Object.hasOwn(FRAME_SILHOUETTES,frame.shape)?FRAME_SILHOUETTES[frame.shape]:null;
   const hasFrame=Boolean(silhouette)||frame.style!=="none";
@@ -431,18 +462,7 @@ export function paintToken(canvas,image,framing,frame,phase=0,artwork={}) {
   if(scale!==1)ctx.scale(scale,scale);
   const picture=silhouette&&artwork[frame.shape];
   const profile=picture&&(expansion||frame.effect!=="none"||frame.style!=="single")?artworkProfile(ctx,silhouette,picture):null;
-  if(hasFrame&&frame.effect!=="none"){
-    ctx.save();
-    if(silhouette)traceSilhouette(ctx,silhouette);
-    else traceFrame(ctx,frame.shape,size,opening);
-    ctx.rect(-origin/scale,-origin/scale,outputSize/scale,outputSize/scale);
-    ctx.clip("evenodd");
-    const points=profile
-      ? profile.outer.map((_,index)=>outerPoint(profile,index,expansion-1))
-      : perimeter(frame.shape,size,opening-bandWidth);
-    paintFrameAnimation(ctx,frame.effect,size,points,phase,(frame.effectStrength??100)/100);
-    ctx.restore();
-  }
+  if(animation&&hasFrame&&frame.effect!=="none")paintEffect(ctx,frame,phase,silhouette,profile,opening,bandWidth,expansion,origin,scale,outputSize);
   ctx.save();
   if(hasFrame){
     if(silhouette)traceSilhouette(ctx,silhouette);
@@ -476,34 +496,14 @@ export function paintToken(canvas,image,framing,frame,phase=0,artwork={}) {
   return outputSize/tokenCanvasSize(hasFrame,fitToEdges,scale,expansion,ornamentPadding,0);
 }
 
-export async function recordToken(canvas,image,design,{duration=FRAME_ANIMATION_DURATION,artwork}={}) {
-  const formats=['video/webm;codecs=vp9','video/webm;codecs=vp8','video/webm'];
-  const mimeType=formats.find(type=>globalThis.MediaRecorder?.isTypeSupported(type));
-  if (!mimeType || !canvas.captureStream) throw Error('This browser cannot export animated tokens. Choose a static frame or use Foundry on Chromium.');
-  const {framing,frame}=design;
-  paintToken(canvas,image,framing,frame,0,artwork);
-  const stream=canvas.captureStream(24);
-  try {
-    const recorder=new MediaRecorder(stream,{mimeType,videoBitsPerSecond:2_000_000});
-    return await new Promise((resolve,reject)=>{
-      const chunks=[];
-      let interval;
-      recorder.ondataavailable=event=>{if(event.data.size)chunks.push(event.data);};
-      recorder.onerror=event=>{clearInterval(interval);reject(event.error || Error('Animated token recording failed.'));};
-      recorder.onstop=()=>{
-        clearInterval(interval);
-        if(!chunks.length)reject(Error('The browser produced no animated token.'));
-        else resolve(new Blob(chunks,{type:'video/webm'}));
-      };
-      recorder.start();
-      const started=performance.now();
-      interval=setInterval(()=>{
-        const elapsed=performance.now()-started;
-        if(elapsed>=duration){clearInterval(interval);recorder.stop();return;}
-        paintToken(canvas,image,framing,frame,elapsed/duration,artwork);
-      },1000/24);
-    });
-  } finally {for(const track of stream.getTracks())track.stop();}
+export function loadTokenImage(src) {
+  return new Promise((resolve,reject)=>{
+    const image=new Image();
+    image.crossOrigin='anonymous';
+    image.onload=()=>image.naturalWidth&&image.naturalHeight?resolve(image):reject(Error('This image is empty.'));
+    image.onerror=()=>reject(Error('The image could not be loaded. Choose a Foundry image or a local file.'));
+    image.src=src;
+  });
 }
 
 export function tokenTexturePatch(path,lockRotation,prefix='',scale=1) {
