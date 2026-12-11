@@ -1,6 +1,6 @@
 # Adventurer’s Tome – användarmanual
 
-**Dokumenterad stabil version** är 2.1.23. **Foundry-baslinjen** är 13.351. Menynamnen följer det engelska gränssnittet. [Versionsinformation för 2.1.23](V2.1.23_STABLE_RELEASE.md)
+**Dokumenterad stabil version** är 2.1.24. **Foundry-baslinjen** är 13.351. Menynamnen följer det engelska gränssnittet. [Versionsinformation för 2.1.24](V2.1.24_STABLE_RELEASE.md)
 
 [English](MANUAL-EN.md) · [Svensk fördjupning](MANUAL-REFERENS.md)
 
@@ -464,6 +464,7 @@ För system- eller modulutvecklare finns det separata kontrakt för [Integration
 
 | Version | Dokumentation |
 | --- | --- |
+| **2.1.24** | Ramlösa kartmarkörer och tydligare träffljud när en tärning studsar mot en token. |
 | **2.1.23** | Reparation av grå scener efter import till Foundry 14. |
 | **2.1.22** | Tärningsträffar i animerade tokenramar och tonande rörelsespår. |
 | **2.1.21** | En gemensam ikon för karttoken och karaktärsporträtt i Token Builder. |

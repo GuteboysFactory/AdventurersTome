@@ -82,7 +82,8 @@ export function contactAudio(preferences, random) {
     const pan = (contact.index % 5 - 2) * .15;
     if (contact.kind === "token") {
       const choice = Math.floor(random() * 3);
-      play(directory + "token.wav", loudness, {offset: choice * .12, duration: .12, pan});
+      const impactGain = volume * (.55 + contact.power * .4) / Math.sqrt(Math.max(1, count / 4));
+      play(directory + "token.wav", impactGain, {offset: choice * .12, duration: .12, pan});
       const customSound = typeof contact.sound === "string" ? contact.sound.trim() : "";
       const voices = contact.voice === "custom" && customSound ? [customSound] : voiceFiles(contact.voice);
       const occasional = preferences.voiceFrequency === "occasional" && !playedOccasionalVoice;

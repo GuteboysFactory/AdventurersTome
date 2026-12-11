@@ -338,13 +338,16 @@ test("dice audio prefetches at startup and plays the first roll after trusted in
 
   activation.isActive = true;
   pointer({isTrusted: true});
-  const roll = audio.contactAudio({sound: true}, () => .5);
+  const roll = audio.contactAudio({sound: true, voiceFrequency: "off"}, () => .5);
   roll({kind: "table", index: 0, power: 1}, 1);
   await new Promise(setImmediate);
   assert.equal(contexts, 1);
   assert.equal(decoded, 5);
   assert.deepEqual(played, ["modules/adventurers-tome/assets/dice/roll-2.wav"]);
   assert.equal(fetched.length, 5);
+  roll({kind: "token", index: 0, power: .25, voice: "male"}, 1);
+  await new Promise(setImmediate);
+  assert.deepEqual(played, ["modules/adventurers-tome/assets/dice/roll-2.wav", "modules/adventurers-tome/assets/dice/token.wav"]);
 });
 
 test("the packaged sound banks have 30 table contacts and three token contacts", () => {

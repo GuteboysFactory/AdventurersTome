@@ -1,3 +1,9 @@
+## 2.1.24
+
+- Hide the black Foundry outline around borderless Tome and Realm Guard map markers while keeping their click area.
+- Raise dice impact volume and allow the sound to play after a short rendering delay.
+- See [the 2.1.24 release notes](docs/V2.1.24_STABLE_RELEASE.md).
+
 ## 2.1.23
 
 - Put restored map backgrounds on the initial level when importing legacy scenes into Foundry 14.

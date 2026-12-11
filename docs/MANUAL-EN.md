@@ -1,8 +1,8 @@
 # Adventurer’s Tome user manual
 
-[Svenska](MANUAL.md) · [English reference](MANUAL-REFERENCE-EN.md) · [Release notes](V2.1.23_STABLE_RELEASE.md)
+[Svenska](MANUAL.md) · [English reference](MANUAL-REFERENCE-EN.md) · [Release notes](V2.1.24_STABLE_RELEASE.md)
 
-This manual covers stable Tome 2.1.23 on Foundry 13.351. Click the question mark in Tome for language selection, full-text search, quick guides and tutorials.
+This manual covers stable Tome 2.1.24 on Foundry 13.351. Click the question mark in Tome for language selection, full-text search, quick guides and tutorials.
 
 ## Contents
 
@@ -406,6 +406,7 @@ If imported scenes have a gray background in Foundry 14, open the same ZIP again
 
 [Back to contents](#contents)
 
+- **2.1.24** covers borderless map markers and clearer token impact sounds.
 - **2.1.23** covers in-place repair of gray scenes after import into Foundry 14.
 - **2.1.22** covers dice impacts on animated frames and fading trails behind moving tokens.
 - **2.1.21** covers the unified Token Builder icon and its map token and character portrait modes.

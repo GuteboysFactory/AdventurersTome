@@ -54,9 +54,16 @@ test('scene defaults fill unset fields and pin appearance can override the world
   hooks.get('refreshNote')(note);
   assert.equal(note.controlIcon.bg.visible,false);
   assert.equal(note.controlIcon.border.visible,true);
+  assert.equal(note.controlIcon.border.renderable,false);
   note.document.flags['adventurers-tome']={notePinStyle:'standard'};
   hooks.get('refreshNote')(note);
   assert.equal(note.controlIcon.bg.visible,true);
+  assert.equal(note.controlIcon.border.renderable,true);
+  choices.set('mapPinStyle','standard');
+  note.document.flags={'realm-guard':{mapMarkerVisible:true}};
+  hooks.get('drawNote')(note);
+  assert.equal(note.controlIcon.bg.visible,false);
+  assert.equal(note.controlIcon.border.renderable,false);
 });
 
 test('scene defaults save future values separately and apply only checked fields to confirmed world scenes',async()=>{

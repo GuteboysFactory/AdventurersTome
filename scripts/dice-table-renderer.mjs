@@ -172,9 +172,10 @@ export function makeDiceView({dice, timing, preferences, presetFor, onSound}) {
       if (elapsed < 0) return;
       while (soundIndex < sounds.length && sounds[soundIndex].time <= elapsed) {
         const sound = sounds[soundIndex++];
-        if (elapsed - sound.time >= 70) continue;
-        if (sound.kind === "token") tokenFrames.reactToTokenFrameImpact?.(obstacles[sound.obstacleIndex].token, sound);
+        const impact = sound.kind === "token";
+        if (elapsed - sound.time >= (impact ? 180 : 70)) continue;
         onSound(sound, dice.length);
+        if (impact) tokenFrames.reactToTokenFrameImpact?.(obstacles[sound.obstacleIndex].token, sound);
       }
       for (const [index, model] of models.entries()) {
         const die = physics.dice[index];

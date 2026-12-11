@@ -13,12 +13,17 @@ const fail=error=>ui.notifications.error(error.message);
 function applyPinStyle(note){
   const icon=note.controlIcon;
   if(!icon?.bg)return;
-  const style=note.document.flags?.[ID]?.[PIN];
-  const src=note.document.texture?.src;
+  const {flags,texture}=note.document;
+  const style=flags?.[ID]?.[PIN];
+  const src=texture?.src;
   const legacy=src===BOOK;
-  const symbol=legacy||[MAP_ART+'map-location.svg',MAP_ART+'map-parchment.svg'].includes(src);
-  const defaultStyle=symbol&&(legacy||!style)?'borderless':game.settings.get(ID,'mapPinStyle');
-  icon.bg.visible=(style&&style!=='inherit'?style:defaultStyle)!=='borderless';
+  const symbol=legacy||[MAP_ART+'map-location.svg',MAP_ART+'map-parchment.svg'].includes(src)
+    ||src?.startsWith('systems/realm-guard/assets/ui/map-icons/')
+    ||typeof flags?.[ID]?.mapMarkerVisible==='boolean'||typeof flags?.['realm-guard']?.mapMarkerVisible==='boolean';
+  const defaultStyle=symbol?'borderless':game.settings.get(ID,'mapPinStyle');
+  const borderless=(style&&style!=='inherit'?style:defaultStyle)==='borderless';
+  icon.bg.visible=!borderless;
+  if(icon.border)icon.border.renderable=!borderless;
   if(!legacy||!icon.icon||loadedPinIcons.has(icon))return;
   const entry=note.document.entry;
   const profile=entry?.flags?.[ID]?.worldProfile || globalThis.ATTestAI?.modules.get(ID)?.api?.getWorldProfile?.(entry);
