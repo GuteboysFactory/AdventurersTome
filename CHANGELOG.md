@@ -1,3 +1,8 @@
+## 2.1.18
+
+- Accept GM Inbox notes after Foundry reorders packet fields. If the original session or quest is unavailable, choose an existing entry and save the notes there.
+- See [the 2.1.18 release notes](docs/V2.1.18_STABLE_RELEASE.md).
+
 ## 2.1.17
 
 - Review incoming GM notes from the campaign export warning, or proceed with the current export and keep the pending records in the source world.

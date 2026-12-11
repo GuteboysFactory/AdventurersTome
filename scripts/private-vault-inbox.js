@@ -25,13 +25,68 @@ async function send({recipientId,source,notes,fileDigest}){
  const message=await JournalEntry.create({name:'Private Vault inbox',ownership:{default:0,[game.user.id]:3,[recipientId]:3},flags:{[ID]:{type:'private-vault-inbox',[PACKET]:{...packet,receipt}}}});return message.uuid;
 }
 function pending(){if(!game.user?.isGM)return [];return game.journal.contents.filter(m=>m.getFlag(ID,PACKET)?.recipientId===game.user.id&&!m.getFlag(ID,DONE)?.[game.user.id]);}
+function revision(message){
+ const packet=message?.getFlag(ID,PACKET);
+ return packet?JSON.stringify(packet,Object.keys(packet).sort()):null;
+}
+function journalSource(journal){
+ return journal?.documentName==='JournalEntry'&&!journal.pack&&journal.getFlag(ID,'type')!=='private-vault-inbox'&&!journal.getFlag(ID,PACKET)&&api().privateVault.canonical(journal)?.uuid===journal.uuid;
+}
+function sourceByUuid(uuid){
+ const id=/^JournalEntry\.([^.]+)$/.exec(uuid)?.[1];
+ const journal=id&&game.journal.get(id);
+ return journalSource(journal)?journal:null;
+}
+function linkedSource(message,payload){
+ const original=sourceByUuid(payload.sourceUuid);
+ if(original)return original;
+ const matches=game.journal.contents.filter(journal=>journal.getFlag(ID,'privateHandoffV1')?.storageUuid===message.uuid&&journalSource(journal));
+ return matches.length===1?matches[0]:null;
+}
+function sourceChoices(){
+ gm();
+ return game.journal.contents.filter(journal=>['session','sessions','quest','quests'].includes(String(journal.getFlag(ID,'type')).toLowerCase())&&journalSource(journal))
+  .sort((a,b)=>a.name.localeCompare(b.name)).map(({uuid,name})=>({uuid,name}));
+}
 async function read(message){gm();const owner=stamp(),packet=message?.getFlag(ID,PACKET),published=game.users.get(packet?.senderId)?.getFlag(ID,'vaultInboxSenderKeysV1')?.[packet?.signerId];if(!published)throw Error('The sender verification key is unavailable. The encrypted record has been kept.');await verifySender(packet,published);gm();if(stamp()!==owner)throw Error('Vault owner changed.');const record=JSON.parse(secure().get(KEYS)||'{}'),key=record.keys?.[packet.keyId];if(!key)throw Error('The private key for this incoming note is unavailable. The encrypted record has been kept.');return openInbox(packet,key,{worldId:game.world.id,senderId:packet.senderId,recipientId:game.user.id});}
-async function decide(messageId,accept,{expectedPacket}={}){
- gm();const owner=stamp(),message=game.journal.get(messageId);if(!pending().includes(message))throw Error('This incoming note has already been reviewed or is unavailable.');if(accepting.has(messageId))throw Error('This incoming note is already being saved.');const original=JSON.stringify(message.getFlag(ID,PACKET));if(accept&&original!==expectedPacket)throw Error('The incoming note changed. Review the current content before accepting.');accepting.add(messageId);
- try{const payload=await read(message);if(accept){const source=await fromUuid(payload.sourceUuid);gm();if(stamp()!==owner||!source||JSON.stringify(message.getFlag(ID,PACKET))!==original)throw Error('The source or incoming note changed; the incoming note has been kept.');const packet=message.getFlag(ID,PACKET),notes=payload.notes.map(n=>({...n,id:`inbox-${packet.receipt}-${n.id}`,createdAt:Date.now(),updatedAt:Date.now(),status:'open',receivedFrom:payload.senderId}));await api().privateVault.saveNotes(source,current=>{const ids=new Set(current.map(n=>n.id));return [...current,...notes.filter(n=>!ids.has(n.id))];});}
- gm();if(stamp()!==owner||JSON.stringify(message.getFlag(ID,PACKET))!==original)throw Error('The incoming note changed before completion. The reviewed copy has been kept safely.');await message.setFlag(ID,DONE,{...(message.getFlag(ID,DONE)||{}),[game.user.id]:{accepted:accept===true,at:Date.now()}});Hooks.callAll('adventurersTomePrivateNotesChanged',{});return {accepted:accept===true};
+async function review(message){
+ const expectedPacket=revision(message),payload=await read(message);
+ if(revision(message)!==expectedPacket)throw Error('The incoming note changed. Review it again before accepting.');
+ const source=linkedSource(message,payload);
+ return {expectedPacket,payload,source,choices:source?[]:sourceChoices()};
+}
+async function decide(messageId,accept,{expectedPacket,sourceUuid}={}){
+ gm();
+ const owner=stamp(),message=game.journal.get(messageId);
+ if(!pending().includes(message))throw Error('This incoming note has already been reviewed or is unavailable.');
+ if(accepting.has(messageId))throw Error('This incoming note is already being saved.');
+ const original=revision(message);
+ const check=()=>{
+  gm();
+  if(stamp()!==owner)throw Error('Vault owner changed.');
+  const current=game.journal.get(messageId);
+  if(!current||revision(current)!==original)throw Error('The incoming note changed. Review it again before accepting.');
+  return current;
+ };
+ if(accept&&original!==expectedPacket)throw Error('The incoming note changed. Review it again before accepting.');
+ accepting.add(messageId);
+ try{
+  const payload=await read(message);
+  check();
+  if(accept){
+   const source=sourceUuid?sourceByUuid(sourceUuid):linkedSource(message,payload);
+   if(!source)throw Error('The original session or quest could not be found. Review the note again and select a source.');
+   if(sourceUuid&&!sourceChoices().some(choice=>choice.uuid===sourceUuid))throw Error('The selected session or quest is no longer available.');
+   const packet=message.getFlag(ID,PACKET),now=Date.now();
+   const notes=payload.notes.map(n=>({...n,id:`inbox-${packet.receipt}-${n.id}`,createdAt:now,updatedAt:now,status:'open',receivedFrom:payload.senderId}));
+   await api().privateVault.saveNotes(source,current=>{check();const ids=new Set(current.map(n=>n.id));return [...current,...notes.filter(n=>!ids.has(n.id))];});
+  }
+  const current=check();
+  await current.setFlag(ID,DONE,{...(current.getFlag(ID,DONE)||{}),[game.user.id]:{accepted:accept===true,at:Date.now()}});
+  Hooks.callAll('adventurersTomePrivateNotesChanged',{});
+  return {accepted:accept===true};
  }finally{accepting.delete(messageId);}
 }
-Hooks.once('ready',()=>{api().gmInbox=Object.freeze({prepare,recipients,preflight:selectedRecipient,send,pending,read,decide});void prepare().catch(e=>console.warn('Tome | GM inbox setup deferred:',e.message));});
+Hooks.once('ready',()=>{api().gmInbox=Object.freeze({prepare,recipients,preflight:selectedRecipient,send,pending,read,review,decide});void prepare().catch(e=>console.warn('Tome | GM inbox setup deferred:',e.message));});
 Hooks.on('adventurersTomeVaultLockChanged',({unlocked})=>{if(unlocked)void prepare().catch(e=>console.warn('Tome | GM inbox setup deferred:',e.message));});
 for(const hook of ['createJournalEntry','updateJournalEntry','deleteJournalEntry'])Hooks.on(hook,message=>{if(message.getFlag(ID,PACKET)?.recipientId===game.user?.id)Hooks.callAll('adventurersTomePrivateNotesChanged',{});});

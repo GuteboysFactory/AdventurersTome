@@ -1,6 +1,6 @@
 # Adventurer’s Tome – användarmanual
 
-**Dokumenterad stabil version** är 2.1.17. **Foundry-baslinjen** är 13.351. Menynamnen följer det engelska gränssnittet. [Versionsinformation för 2.1.17](V2.1.17_STABLE_RELEASE.md)
+**Dokumenterad stabil version** är 2.1.18. **Foundry-baslinjen** är 13.351. Menynamnen följer det engelska gränssnittet. [Versionsinformation för 2.1.18](V2.1.18_STABLE_RELEASE.md)
 
 [English](MANUAL-EN.md) · [Svensk fördjupning](MANUAL-REFERENS.md)
 
@@ -452,7 +452,7 @@ För system- eller modulutvecklare finns det separata kontrakt för [Integration
 | Spelaren ser flaggan men ingen väg framför den | I fri färd visas den väg gruppen har tagit och det mål GM har valt att visa. GM:s vägledning framåt finns på GM:s karta. |
 | En bild skiljer sig mellan Home och bladet | Kontrollera att det är samma karaktär och att rätt bildläge är valt. Kontrollera vid karttoken om en egen tokenbild har behållits, eller om ditt konto saknar rätt att uppdatera den placerade tokenen. |
 | GM ser chattporträtt men en spelare gör det inte | Kontrollera spelarens **Show speaker portraits in chat**, att spelarklienten har den uppdaterade 2.1.7 och att talarens token är synlig när porträttet ska hämtas därifrån. |
-| En privat anteckning verkar saknas | Kontrollera vilket GM-konto du är inloggad på och vilket valv du öppnat. Kontrollera **GM Inbox** om anteckningen kom via import. |
+| En privat anteckning verkar saknas | Kontrollera vilket GM-konto du är inloggad på och öppna **GM Inbox** om anteckningen kom via import. Om den ursprungliga källan saknas, välj en session eller quest innan du klickar på **Accept to Private Vault**. |
 | Länkar är brutna efter omorganisation eller migration | Öppna **Campaign Settings → Developer Tools → Tome Health Check**. Kontrollera saknade mål, dubblettnummer och föråldrade länkar. **Repair Safe Issues** kan rensa länkar som går att bekräfta som föråldrade. Granska tvetydiga poster manuellt. |
 
 ## Manualens versionshistorik

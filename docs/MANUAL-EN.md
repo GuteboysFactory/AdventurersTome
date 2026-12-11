@@ -1,8 +1,8 @@
 # Adventurer’s Tome user manual
 
-[Svenska](MANUAL.md) · [English reference](MANUAL-REFERENCE-EN.md) · [Release notes](V2.1.17_STABLE_RELEASE.md)
+[Svenska](MANUAL.md) · [English reference](MANUAL-REFERENCE-EN.md) · [Release notes](V2.1.18_STABLE_RELEASE.md)
 
-This manual covers stable Tome 2.1.17 on Foundry 13.351. Click the question mark in Tome for language selection, full-text search, quick guides and tutorials.
+This manual covers stable Tome 2.1.18 on Foundry 13.351. Click the question mark in Tome for language selection, full-text search, quick guides and tutorials.
 
 ## Contents
 
@@ -395,7 +395,7 @@ node scripts/serve-foundry-world-backup.mjs "Foundry app directory" "Source user
 | --- | --- |
 | A player cannot read an entry | Check Foundry ownership and page access, then **Discovered** and **GM-only** in Tome. |
 | A token portrait is missing in chat | Check that the client enabled portraits and that the speaker’s token is visible or artwork is available to that viewer. |
-| A private note is missing | Check the current GM account, vault unlock and **GM Inbox**. |
+| A private note is missing | Check the current GM account, vault unlock and **GM Inbox**. If the original source is unavailable, choose a session or quest before selecting **Accept to Private Vault**. |
 | An old link is broken | Run **Campaign Settings → Developer Tools → Tome Health Check** and review findings. Use **Repair Safe Issues** for supported stale links. |
 | A scene is unavailable to a player | Check **Player access…** and **Show in navigation**. The active scene is shown to the table. |
 
