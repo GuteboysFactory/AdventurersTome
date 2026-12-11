@@ -5,15 +5,73 @@ import vm from 'node:vm';
 import {webcrypto} from 'node:crypto';
 const ctx=vm.createContext({crypto:webcrypto,TextEncoder,TextDecoder,Uint8Array,DataView,Blob,DOMException,setTimeout});
 for(const file of ['migration-core','migration-adapters','migration-taf-realm-guard','migration-import'])vm.runInContext(fs.readFileSync(new URL(`../scripts/${file}.js`,import.meta.url),'utf8'),ctx);
-function fixture({remember=false,validateCopy,targetVersion='1'}={}) {
+function fixture({remember=false,validateCopy,targetVersion='1',defaultSceneLevel,restoreMedia,scenes}={}) {
   const raw={_id:'a',name:'Gunther',type:'player',system:{content:'<p>Health 4. Unknown lore.</p>',carryCapacity:20},items:[{_id:'health',type:'attribute',name:'Health',system:{key:'health',value:4,max:6}},{_id:'gear',type:'generic',name:'Lantern',system:{description:'Bright',quantity:2,weight:4,trigger:'Macro.x'}}],ownership:{default:3,oldUser:3},flags:{other:{secret:42}}};
   const doc={uuid:'Actor.a',toObject:()=>structuredClone(raw)};
   const source=ctx.AdventurersTomeMigrationCore.createMigrationToolkit({user:()=>({isGM:true}),world:()=>({id:'source'}),system:()=>({id:'taf',version:'3.2.0'}),module:()=>({version:'1.9.0-qa.2'}),foundryVersion:()=> '13.351',collection:key=>key==='actors'?[doc]:[],packs:()=>[],yield:async()=>{}});
   let gm=true,id=0,world='target';const created=[];
-  const importer=ctx.AdventurersTomeMigrationImport.createImporter({validateCopy,user:()=>({isGM:gm}),world:()=>({id:world}),system:()=>({id:'realm-guard',version:targetVersion,types:{Actor:['character','npc'],Item:['gear']}}),randomId:()=>`new${++id}`,hasPackage:key=>created.some(row=>row.flags['adventurers-tome'].migrationV1.packageId===key),imported:remember?key=>Object.fromEntries(created.filter(row=>row.flags['adventurers-tome'].migrationV1.packageId===key).flatMap(row=>Array.from(ctx.AdventurersTomeMigrationCore.identityPairs(row.flags['adventurers-tome'].migrationV1)))):undefined,create:async(type,data)=>{created.push(structuredClone(data));return {uuid:`${type}.${data._id}`};}});
+  const importer=ctx.AdventurersTomeMigrationImport.createImporter({validateCopy,defaultSceneLevel,restoreMedia,scenes,user:()=>({isGM:gm}),world:()=>({id:world}),system:()=>({id:'realm-guard',version:targetVersion,types:{Actor:['character','npc'],Item:['gear']}}),randomId:()=>`new${++id}`,hasPackage:key=>created.some(row=>row.flags['adventurers-tome'].migrationV1.packageId===key),imported:remember?key=>Object.fromEntries(created.filter(row=>row.flags['adventurers-tome'].migrationV1.packageId===key).flatMap(row=>Array.from(ctx.AdventurersTomeMigrationCore.identityPairs(row.flags['adventurers-tome'].migrationV1)))):undefined,create:async(type,data)=>{created.push(structuredClone(data));return {uuid:`${type}.${data._id}`};}});
   return {raw,source,importer,created,setGM:value=>gm=value,setWorld:value=>world=value};
 }
 async function packageFor(f) {const snapshot=await f.source.analyze({types:['Actor']});const result=await f.source.exportPackage(snapshot);return f.importer.readPackage(new Uint8Array(await result.blob.arrayBuffer()));}
+test('legacy Scene background is remapped onto the native v14 initial level and remains scene-level in v13',async()=>{
+  const defaultId='defaultLevel0000',original='old/map.jpg',restored='worlds/target/tome-migration/map.jpg';
+  for(const supportsLevels of [true,false]){
+    const f=fixture({defaultSceneLevel:()=>supportsLevels?defaultId:undefined,restoreMedia:async()=>({[original]:restored})});
+    const pkg=await packageFor(f);
+    pkg.documents=[{sourceUuid:'Scene.old',name:'Old Map',documentType:'Scene',sourceData:{
+      _id:'old',background:{src:original,tint:'#eeeedd',offsetX:4,fit:'contain'},walls:[{_id:'wall',c:[10,20,30,40]}]
+    }},{sourceUuid:'Scene.native',name:'Native Levels',documentType:'Scene',sourceData:{
+      _id:'native',initialLevel:'second',levels:[{_id:'first',background:{src:original}},{_id:'second',background:{src:'keep.jpg'}}]
+    }}];
+    pkg.assets=[{status:'included',source:original,packagePath:'assets/1263.jpg'}];
+    pkg.references=[];
+    await f.importer.execute(f.importer.approveReady(pkg));
+    const [legacy,native]=f.created;
+    assert.equal(legacy.walls[0].c.join(','),'10,20,30,40');
+    assert.equal(legacy.flags['adventurers-tome'].migrationV1.sourceData.background.src,original);
+    if(supportsLevels){
+      assert.equal(legacy.initialLevel,defaultId);
+      assert.deepEqual(legacy.levels[0].background,{src:restored,tint:'#eeeedd'});
+      assert.equal(legacy.levels[0].textures,undefined);
+      assert.equal(legacy.shiftX,4);
+    }else{
+      assert.equal(legacy.background.src,restored);
+      assert.equal(legacy.levels,undefined);
+    }
+    assert.equal(native.initialLevel,'second');
+    assert.equal(native.levels[0].background.src,restored);
+    assert.equal(native.levels[1].background.src,'keep.jpg');
+  }
+});
+test('background repair is specific to the source ZIP and leaves existing backgrounds and scene documents alone',async()=>{
+  const original='old/map.jpg',restored='worlds/target/tome-migration/map.jpg',id='defaultLevel0000';
+  const scenes=[];
+  let restores=0;
+  const f=fixture({defaultSceneLevel:()=>id,scenes:()=>scenes,restoreMedia:async({assets})=>{
+    restores++;assert.equal(assets.length,1);assert.equal(assets[0].source,original);return {[original]:restored};
+  }});
+  const pkg=await packageFor(f),sourceData={background:{src:original}};
+  pkg.documents=[{documentType:'Scene',sourceUuid:'Scene.old',sourceData}];
+  pkg.assets=[{status:'included',source:original,packagePath:'assets/1263.jpg'}];
+  function scene(packageId,src,levels=1){
+    const initialLevel={id,background:{src},async update(change){
+      assert.deepEqual(Object.keys(change),['background.src']);
+      this.background.src=change['background.src'];
+    }};
+    return {levels:{size:levels},initialLevel,walls:[{id:'wall'}],tokens:[{id:'token'}],
+      flags:{'adventurers-tome':{migrationV1:{packageId,sourceUuid:'Scene.old',sourceData}}}};
+  }
+  const missing=scene(pkg.packageId,null),other=scene('other',null),edited=scene(pkg.packageId,'keep.jpg'),multi=scene(pkg.packageId,null,2);
+  scenes.push(missing,other,edited,multi);
+  assert.equal(f.importer.countSceneBackgroundRepairs(pkg),1);
+  assert.equal((await f.importer.repairSceneBackgrounds(pkg)).repaired,1);
+  assert.equal(missing.initialLevel.background.src,restored);
+  assert.equal(missing.walls[0].id,'wall');assert.equal(missing.tokens[0].id,'token');
+  assert.equal(other.initialLevel.background.src,null);assert.equal(edited.initialLevel.background.src,'keep.jpg');assert.equal(multi.initialLevel.background.src,null);
+  assert.equal((await f.importer.repairSceneBackgrounds(pkg)).repaired,0);
+  assert.equal(restores,1);
+});
 function realmActor(id,type='npc') {return {sourceUuid:`Actor.${id}`,name:id,documentType:'Actor',sourceData:{_id:id,name:id,type,system:{attributes:{health:{value:4,max:6}}},items:[{_id:'bag',name:'Bag',type:'gear',system:{inventory:{containerId:null}}},{_id:'torch',name:'Torch',type:'gear',system:{inventory:{containerId:'bag'}}}],flags:{'realm-guard':{role:type},other:{secret:42}}}};}
 test('Realm Guard version differences do not block 800 valid Characters and NPCs',async()=>{
   let validations=0;const f=fixture({targetVersion:'qa.29',validateCopy:(type,data)=>{validations++;data.system.validationMutation=true;return true;}}),pkg=await packageFor(f);

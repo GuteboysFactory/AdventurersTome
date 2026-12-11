@@ -1,6 +1,6 @@
 # Adventurer’s Tome – användarmanual
 
-**Dokumenterad stabil version** är 2.1.22. **Foundry-baslinjen** är 13.351. Menynamnen följer det engelska gränssnittet. [Versionsinformation för 2.1.22](V2.1.22_STABLE_RELEASE.md)
+**Dokumenterad stabil version** är 2.1.23. **Foundry-baslinjen** är 13.351. Menynamnen följer det engelska gränssnittet. [Versionsinformation för 2.1.23](V2.1.23_STABLE_RELEASE.md)
 
 [English](MANUAL-EN.md) · [Svensk fördjupning](MANUAL-REFERENS.md)
 
@@ -428,6 +428,8 @@ node scripts/serve-foundry-world-backup.mjs "Foundrys appmapp" "Källans använd
 3. Vid konvertering använder du en verifierad adapter för käll- och målsystem. TAF 3.1/3.2 till Realm Guard är ett dokumenterat exempel. Okända regler eller fält kan ligga kvar som källunderlag. Vid brutna kontaktlänkar kan GM matcha varje roll med rätt identitet.
 4. Vid avbrott granskar du vad som redan har sparats och fortsätter via importflödet. Källvärlden finns kvar, så du kan jämföra kopiorna mot originalen. [Migreringens omfattning och stöd](V1.9_STABLE_RELEASE.md)
 
+Om importerade scener har grå bakgrund i Foundry 14, öppna samma ZIP igen och välj **Preview Import → Restore missing scene backgrounds**. Knappen visas när Tome hittar importerade scener från paketet som har tom bakgrund och en bild i ZIP-filen. Reparationen sparar bilden på scenens grundnivå och behåller tokens, väggar och scenlänkar.
+
 | Export | Välj när |
 | --- | --- |
 | **Portable Package** | Du vill kunna importera materialet i Tome igen |
@@ -462,6 +464,7 @@ För system- eller modulutvecklare finns det separata kontrakt för [Integration
 
 | Version | Dokumentation |
 | --- | --- |
+| **2.1.23** | Reparation av grå scener efter import till Foundry 14. |
 | **2.1.22** | Tärningsträffar i animerade tokenramar och tonande rörelsespår. |
 | **2.1.21** | En gemensam ikon för karttoken och karaktärsporträtt i Token Builder. |
 | **2.1.13** | Animerat tärningsbord, numeriska pooler, Genesys symboltärningar och Daggerhearts Hope och Fear. |

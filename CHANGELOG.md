@@ -1,3 +1,10 @@
+## 2.1.23
+
+- Put restored map backgrounds on the initial level when importing legacy scenes into Foundry 14.
+- Restore missing backgrounds on previously imported scenes from the original ZIP while keeping tokens and walls in place.
+- Load Dice Settings and map and chat animations when a browser still caches an earlier token effect script.
+- See [the 2.1.23 release notes](docs/V2.1.23_STABLE_RELEASE.md).
+
 ## 2.1.22
 
 - Dice bounce against animated token frames and trigger a directional reaction that fits the active frame effect.

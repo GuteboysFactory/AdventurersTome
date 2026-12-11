@@ -5,6 +5,27 @@ globalThis.ATTestAI.assertEnabled();
   const embedded={Actor:{items:'Item',effects:'ActiveEffect'},Item:{effects:'ActiveEffect'},JournalEntry:{pages:'JournalEntryPage'},Scene:{tokens:'Token',tiles:'Tile',walls:'Wall',lights:'AmbientLight',sounds:'AmbientSound',notes:'Note',drawings:'Drawing',templates:'MeasuredTemplate',regions:'Region'},Playlist:{sounds:'PlaylistSound'},RollTable:{results:'TableResult'},Region:{behaviors:'RegionBehavior'}};
   const clone=value=>JSON.parse(JSON.stringify(value));
   const pause=()=>new Promise(resolve=>setTimeout(resolve,0));
+  function initializeSceneLevel(data,id) {
+    if(!id||data.levels?.length)return;
+    const level={_id:id,name:'Ground'};
+    const background=data.background;
+    if(background||data.backgroundColor){
+      level.background={};
+      if(data.backgroundColor!=null)level.background.color=data.backgroundColor;
+      for(const field of ['src','tint','alphaThreshold'])if(background?.[field]!=null)level.background[field]=background[field];
+    }
+    if(background){
+      // v13 stretches the image from the scene's top-left. v14 stretches it from the center.
+      // The native Level texture defaults align the image with the same scene rectangle.
+      if(background.offsetX!=null&&data.shiftX==null)data.shiftX=background.offsetX;
+      if(background.offsetY!=null&&data.shiftY==null)data.shiftY=background.offsetY;
+    }
+    if(data.foreground)level.foreground={src:data.foreground};
+    if(data.foregroundElevation>0)level.elevation={top:data.foregroundElevation};
+    if(data.fog?.overlay)level.fog={src:data.fog.overlay};
+    data.levels=[level];
+    data.initialLevel=id;
+  }
   function safe(value) {
     if(!value||typeof value!=='object')return;
     for(const [key,child] of Object.entries(value)) {
@@ -337,6 +358,7 @@ globalThis.ATTestAI.assertEnabled();
       ordered.push(...rows.filter(row=>row.type!=='Folder'));
       try {for(const row of ordered) {
         guard(env,signal);let data=media(rewrite(row.data));privateCopy(data,row.type,row.packId);
+        if(row.type==='Scene')initializeSceneLevel(data,env.defaultSceneLevel?.());
         if(row.type==='Actor')relinkInventory(data.items,row.sourceUuid);
         const profile=data.flags[ID]?.worldProfile;
         if(profile?.actorId)profile.actorId=identities.get(`Actor.${profile.actorId}`)?.split('.')[1]||null;
@@ -361,7 +383,39 @@ globalThis.ATTestAI.assertEnabled();
       result.unresolved=[...new Set(result.unresolved)];return result;
     }
     async function execute(plan,options={}){guard(env,options.signal);try{await env.beginImport?.();return await executeWork(plan,options);}finally{await env.endImport?.();}}
-    return Object.freeze({readPackage,prepare,prepareTaf,proposeTaf,tafGroups,execute,reuseMappings,approveReady,classifyUnknown,revision:AdventurersTomeMigrationCore.revision});
+    function sceneBackgroundRepairs(pkg) {
+      guard(env);
+      const defaultLevel=env.defaultSceneLevel?.();
+      if(!pkg||!defaultLevel||!env.scenes)return [];
+      const sources=new Map(pkg.documents.filter(row=>row.documentType==='Scene'&&!row.sourceData.levels?.length).map(row=>[row.sourceUuid,row.sourceData.background?.src]));
+      const assets=new Map((pkg.assets||[]).filter(asset=>asset.status==='included').map(asset=>[asset.source,asset]));
+      return env.scenes().flatMap(scene=>{
+        const record=scene.flags?.[ID]?.migrationV1;
+        if(record?.packageId!==pkg.packageId||record.sourceData?.levels?.length||scene.levels?.size!==1)return [];
+        const source=sources.get(record.sourceUuid),asset=assets.get(source),level=scene.initialLevel;
+        if(!asset||record.sourceData?.background?.src!==source||level?.id!==defaultLevel||level.background?.src)return [];
+        return [{scene,level,asset}];
+      });
+    }
+    async function repairSceneBackgrounds(pkg,{signal,progress}={}) {
+      guard(env,signal);
+      const candidates=sceneBackgroundRepairs(pkg);
+      if(!candidates.length)return {repaired:0};
+      const assets=[...new Map(candidates.map(({asset})=>[asset.source,asset])).values()];
+      const paths=await env.restoreMedia({assets,files:pkg.files,packageId:pkg.packageId,signal,progress});
+      let repaired=0;
+      for(const {scene,level,asset} of sceneBackgroundRepairs(pkg)){
+        guard(env,signal);
+        const src=paths[asset.source];
+        if(!src||scene.levels.size!==1||scene.initialLevel!==level||level.background?.src)continue;
+        await level.update({'background.src':src});
+        if(level.background?.src!==src)throw Error(`Foundry did not save the background for “${scene.name}”.`);
+        repaired++;
+      }
+      return {repaired};
+    }
+    return Object.freeze({readPackage,prepare,prepareTaf,proposeTaf,tafGroups,execute,reuseMappings,approveReady,classifyUnknown,
+      countSceneBackgroundRepairs:pkg=>sceneBackgroundRepairs(pkg).length,repairSceneBackgrounds,revision:AdventurersTomeMigrationCore.revision});
   }
   globalThis.AdventurersTomeMigrationImport=Object.freeze({readPackage,createImporter});
 })();

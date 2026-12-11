@@ -1,8 +1,8 @@
 # Adventurer’s Tome user manual
 
-[Svenska](MANUAL.md) · [English reference](MANUAL-REFERENCE-EN.md) · [Release notes](V2.1.22_STABLE_RELEASE.md)
+[Svenska](MANUAL.md) · [English reference](MANUAL-REFERENCE-EN.md) · [Release notes](V2.1.23_STABLE_RELEASE.md)
 
-This manual covers stable Tome 2.1.22 on Foundry 13.351. Click the question mark in Tome for language selection, full-text search, quick guides and tutorials.
+This manual covers stable Tome 2.1.23 on Foundry 13.351. Click the question mark in Tome for language selection, full-text search, quick guides and tutorials.
 
 ## Contents
 
@@ -386,6 +386,8 @@ node scripts/serve-foundry-world-backup.mjs "Foundry app directory" "Source user
 3. Use a separate private export where you need GM Notes and Vault content. A player-safe package is intended for sharing. A full private archive can contain readable secrets.
 4. After import, verify key scenes, sessions and links as a GM and player. If interrupted, continue using the recorded result so existing imports can be recognized.
 
+If imported scenes have a gray background in Foundry 14, open the same ZIP again and choose **Preview Import → Restore missing scene backgrounds**. The button appears when Tome finds imported scenes from that package with an empty background and a matching image in the ZIP. Repair sets the image on the existing level and preserves tokens, walls and scene links.
+
 ## Troubleshooting
 <!-- tome-manual troubleshoot|reference|all|help troubleshoot error bug felsökning broken länkar health check -->
 
@@ -404,6 +406,7 @@ node scripts/serve-foundry-world-backup.mjs "Foundry app directory" "Source user
 
 [Back to contents](#contents)
 
+- **2.1.23** covers in-place repair of gray scenes after import into Foundry 14.
 - **2.1.22** covers dice impacts on animated frames and fading trails behind moving tokens.
 - **2.1.21** covers the unified Token Builder icon and its map token and character portrait modes.
 - **2.1.13** covers the animated dice table, numeric pools, Genesys narrative dice and Daggerheart’s Hope and Fear.

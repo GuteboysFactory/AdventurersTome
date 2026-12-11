@@ -1,7 +1,7 @@
 import {buildTrajectories, dieDesign, resolveDiceTokenVoice} from "./dice-table-core.mjs";
 import {primeDiceReaction} from "./dice-table-audio.mjs";
 import {diceMeshParts, layoutDiceMesh} from "./dice-table-meshes.mjs";
-import {reactToTokenFrameImpact, tokenFrameCollisionRadius} from "./token-frame-canvas.js";
+import * as tokenFrames from "./token-frame-canvas.js";
 
 function tableViewport() {
   const board = canvas?.app?.canvas ?? canvas?.app?.view;
@@ -22,7 +22,8 @@ function visibleObstacles({view, width, height}) {
     const x = point.x * view.width / canvas.app.screen.width;
     const y = point.y * view.height / canvas.app.screen.height;
     const bodyRadius = Math.max(8, Math.min(token.w, token.h) * scale * .48);
-    const radius = tokenFrameCollisionRadius(token, bodyRadius);
+    // Foundry may revalidate the renderer before a cached token-frame script.
+    const radius = tokenFrames.tokenFrameCollisionRadius?.(token, bodyRadius) ?? bodyRadius;
     if (![x, y, radius].every(Number.isFinite) || x < -radius || y < -radius || x > width + radius || y > height + radius) return [];
     const voice = resolveDiceTokenVoice(token.document.getFlag("adventurers-tome", "diceTokenVoice"), game.system.id, token.actor);
     const sound = voice === "custom" ? token.document.getFlag("adventurers-tome", "diceTokenSound") : null;
@@ -172,7 +173,7 @@ export function makeDiceView({dice, timing, preferences, presetFor, onSound}) {
       while (soundIndex < sounds.length && sounds[soundIndex].time <= elapsed) {
         const sound = sounds[soundIndex++];
         if (elapsed - sound.time >= 70) continue;
-        if (sound.kind === "token") reactToTokenFrameImpact(obstacles[sound.obstacleIndex].token, sound);
+        if (sound.kind === "token") tokenFrames.reactToTokenFrameImpact?.(obstacles[sound.obstacleIndex].token, sound);
         onSound(sound, dice.length);
       }
       for (const [index, model] of models.entries()) {
