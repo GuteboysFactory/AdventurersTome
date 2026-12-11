@@ -1,4 +1,5 @@
 import {mountRichEditor} from './private-vault-rich-editor.mjs';
+import {contextMenuEntry} from './foundry-platform.js';
 // Native DialogV2 editor. This module reads/writes only the current GM's Vault.
 const ID='adventurers-tome',api=()=>globalThis.ATTestAI.modules.get(ID)?.api,store=()=>api()?.privateVault;
 const owner=()=>`${game.world?.id}|${game.user?.id}`,dialogs=new Map();
@@ -81,6 +82,9 @@ async function accessSettings(){
 Hooks.once('ready',()=>{const a=api();a.privateVaultUI=Object.freeze({open,browse,unlock,accessSettings});a.openPrivateVault=open;});
 Hooks.on('renderApplicationV2',installButtons);
 Hooks.on('renderApplication',(app,html)=>installButtons(app,html));
-Hooks.on('getActorContextOptions',(_app,options)=>options.push({name:'Private Vault',icon:'<i class="fa-solid fa-lock"></i>',condition:()=>game.user?.isGM===true,callback:element=>openSafely(game.actors.get(element.dataset.entryId))}));
+Hooks.on('getActorContextOptions',(_app,options)=>options.push(contextMenuEntry({
+ label:'Private Vault',icon:'<i class="fa-solid fa-lock"></i>',visible:()=>game.user?.isGM===true,
+ onClick:element=>openSafely(game.actors.get(element?.dataset?.entryId))
+})));
 Hooks.on('updateUser',()=>{for(const [key,d] of dialogs)if(!game.user?.isGM||!key.startsWith(owner()+'|')){d.element?.remove();void d.close();}});
 Hooks.on('adventurersTomeVaultLockChanged',({unlocked})=>{if(!unlocked){for(const d of dialogs.values()){d.element?.remove();void d.close();}const app=api()?.app?.();if(app){app._selectedShareText='';app._selectionShareLockUntil=0;if(app.rendered)void app.render({parts:['main']});}}});

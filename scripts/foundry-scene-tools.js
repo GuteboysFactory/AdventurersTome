@@ -1,4 +1,5 @@
 import {bindSceneImportInput,editSceneImportSettings,importSceneImages,installSceneDropTarget,mountSceneDirectoryImport,registerSceneImportSettings,sceneImportControls} from './scene-image-import.js';
+import {contextMenuEntry} from './foundry-platform.js';
 
 const ID='adventurers-tome';
 const PIN='notePinStyle';
@@ -687,8 +688,8 @@ Hooks.on('updateCombat',(_combat,changes)=>{
 });
 Hooks.on('getSceneContextOptions',(app,options)=>{
   if(!game.user.isGM||game.packs.get(app.collection?.collection)===app.collection)return;
-  options.push({name:'Scene access…',icon:'<i class="fa-solid fa-user-shield"></i>',callback:row=>{
-    const id=(row?.dataset?row:row?.[0])?.dataset?.entryId;
+  options.push(contextMenuEntry({label:'Scene access…',icon:'<i class="fa-solid fa-user-shield"></i>',onClick:row=>{
+    const id=row?.dataset?.entryId;
     void editSceneAccess(game.scenes.get(id)).catch(fail);
-  }});
+  }}));
 });

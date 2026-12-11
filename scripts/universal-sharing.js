@@ -1,3 +1,5 @@
+import {contextMenuEntry} from './foundry-platform.js';
+
 globalThis.ATTestAI.assertEnabled();
 const ATUS_MODULE_ID = "adventurers-tome";
 const ATUS_ROOT = "#adventurers-tome-app";
@@ -588,12 +590,10 @@ function atusNativeHeader(app, html) {
 for (const type of ATUS_NATIVE_TYPES) {
   Hooks.on(`get${type}ContextOptions`, (app, items) => {
     if (items.some(item => item.atusSendToChat)) return;
-    items.push({
-      atusSendToChat: true,
-      name: "Send to Chat",
+    items.push({...contextMenuEntry({
+      label: "Send to Chat",
       icon: '<i class="fa-solid fa-comment"></i>',
-      callback: async (element) => {
-        const row = element?.dataset ? element : element?.[0];
+      onClick: async (row) => {
         const id = row?.dataset.entryId || row?.dataset.documentId;
         const collection = app.collection || game.collections.get(type);
         if (!id) return;
@@ -604,7 +604,7 @@ for (const type of ATUS_NATIVE_TYPES) {
           ui.notifications.error(error.message);
         }
       }
-    });
+    }), atusSendToChat: true});
   });
 }
 Hooks.on("renderApplicationV2", atusNativeHeader);

@@ -36,10 +36,10 @@ function visibleObstacles({view, width, height}) {
   }).slice(0, 100);
 }
 
-function showImpact(parent, effect, {nx, ny, power}, {x, y, scale, duration, token}) {
+function showImpact(parent, effect, {nx, ny, power}, {x, y, scale, duration, token, emphasize = false}) {
   const surface = document.createElement("canvas");
-  const size = 136;
-  const center = size / 2;
+  const center = Math.max(68, Math.ceil(scale * 128));
+  const size = center * 2;
   surface.width = surface.height = size;
   const context = surface.getContext("2d");
   if (!context) return;
@@ -60,7 +60,7 @@ function showImpact(parent, effect, {nx, ny, power}, {x, y, scale, duration, tok
       return;
     }
     context.clearRect(0, 0, size, size);
-    paintFrameImpact(context, effect, center, center, scale, {nx, ny, power, age});
+    paintFrameImpact(context, effect, center, center, scale, {nx, ny, power, age, emphasize});
     requestAnimationFrame(draw);
   };
   draw(start);
@@ -216,14 +216,15 @@ export function makeDiceView({dice, timing, preferences, presetFor, onSound}) {
           const {x, y, radius, token} = obstacle;
           const {nx, ny, power} = sound;
           const effect = tokenFrames.reactToTokenFrameImpact?.(token, sound) ?? placedTokenFrameArt(token)?.frame.effect;
-          showImpact(layer, effect, {nx, ny, power: .55 + .45 * power}, {
-            x: x + nx * radius, y: y + ny * radius, scale: .56, duration: effect ? 540 : 320, token
+          showImpact(layer, effect, {nx, ny, power: effect ? .84 + .3 * power : .55 + .45 * power}, {
+            x: x + nx * radius, y: y + ny * radius, scale: effect ? .86 : .56,
+            duration: effect ? 700 : 320, token, emphasize: Boolean(effect)
           });
           if (effect) {
             const shell = models[sound.index].shell;
             shell.querySelector(":scope > [data-at-dice-impact]")?.remove();
-            showImpact(shell, effect, {nx, ny: ny - .5, power: .4 + .35 * power}, {
-              x: size / 2, y: size / 2, scale: size / 160, duration: 420, token
+            showImpact(shell, effect, {nx, ny: ny - .5, power: .58 + .34 * power}, {
+              x: size / 2, y: size / 2, scale: size / 125, duration: 550, token
             });
           }
         }

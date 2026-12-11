@@ -26,6 +26,14 @@ export function isRetiredTemplateSetting(key) {
   return foundryGeneration() >= 14;
 }
 
+export function contextMenuEntry({label, icon, visible, onClick}) {
+  const activate = (target, event) => onClick(target?.[0] ?? target, event);
+  if (foundryGeneration() >= 14) {
+    return {label, icon, visible, onClick: (event, target) => activate(target, event)};
+  }
+  return {name: label, icon, condition: visible, callback: activate};
+}
+
 export function setControlIconVisibility(icon, visible) {
   if (!icon) return;
   if (foundryGeneration() < 14) {

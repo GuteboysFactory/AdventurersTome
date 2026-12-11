@@ -1,5 +1,7 @@
 const tau=2*Math.PI;
 export const FRAME_ANIMATION_DURATION=4200;
+export const FRAME_TRAIL_DURATION=2100;
+export const FRAME_TRAIL_SIZE=128;
 export const FRAME_EFFECT_PADDING=Object.freeze({
   fire:196,emberFire:125,glow:106,sparks:149,frost:120,arcane:89,
   ghostlyLight:150,holyAura:139,deathShadow:175,feyWisps:112,stormHalo:130,
@@ -496,12 +498,98 @@ export function paintFrameAnimation(ctx,effect,size,points,phase,strength=1){
   ctx.restore();
 }
 
-export function paintFrameImpact(ctx,effect,x,y,scale,{nx,ny,power,age}) {
+export function paintFrameImpact(ctx,effect,x,y,scale,{nx,ny,power,age,emphasize=false}) {
   const accent=FRAME_EFFECT_ACCENTS[effect]??[0xffe6b2,'spark'];
   if(power<=0)return;
   const [color,kind]=accent;
+  if(emphasize&&age<.52)paintImpactEdge(ctx,x,y,nx,ny,power,age,scale,color);
   if(kind==='fire')paintFireBurst(ctx,x,y,nx,ny,power,age,scale);
   else paintElementBurst(ctx,x,y,nx,ny,power,age,scale,color,kind);
+}
+
+export function paintFrameTrail(ctx,effect,age) {
+  const accent=FRAME_EFFECT_ACCENTS[effect];
+  if(!accent||age>=1)return;
+  const [color,kind]=accent;
+  const center=FRAME_TRAIL_SIZE/2;
+  const ground=center+21;
+  if(kind==='fire'){
+    paintFireTrail(ctx,center,ground,age,effect==='emberFire');
+    return;
+  }
+  paintElementBurst(ctx,center,ground,.22,-.76,.92,age,.78,color,kind);
+  if(effect!=='frost')return;
+  ctx.strokeStyle=`rgba(210,247,255,${(1-age)**1.4*.94})`;
+  ctx.lineWidth=1.6;
+  for(let i=0;i<5;i++){
+    const x=center+(signal(74,i)-.5)*(29+24*age);
+    const y=ground-5-signal(75,i)*(19+23*age);
+    const size=2+signal(76,i)*4;
+    ctx.beginPath();
+    for(let arm=0;arm<3;arm++){
+      const direction=arm*Math.PI/3+age;
+      const dx=Math.cos(direction)*size,dy=Math.sin(direction)*size;
+      ctx.moveTo(x-dx,y-dy);
+      ctx.lineTo(x+dx,y+dy);
+    }
+    ctx.stroke();
+  }
+}
+
+function paintFireTrail(ctx,x,y,age,ember) {
+  const heat=Math.max(0,1-age/(ember ? .65 : .72));
+  const smoke=smooth((age+.035)/.31)*(1-age)**1.35;
+  for(let i=0;i<7;i++){
+    const drift=(signal(81,i)-.36)*(18+30*age);
+    const rise=(11+signal(82,i)*27)*(age+.2);
+    softLight(ctx,x+drift,y-rise,9+signal(83,i)*8+10*age,'133,123,115',smoke*.58);
+  }
+  if(heat>0){
+    softLight(ctx,x,y-5,25,'255,124,39',heat*.53);
+    for(let i=0;i<5;i++){
+      const foot=x+(i-2)*6;
+      const height=(15+signal(84,i)*(ember?19:31))*(.32+.68*heat);
+      const sway=Math.sin(age*24+i*2.7)*height*.27;
+      const width=(5+signal(85,i)*4)*(.6+.4*heat);
+      const ramp=ctx.createLinearGradient(0,y,0,y-height);
+      ramp.addColorStop(0,`rgba(255,235,162,${heat})`);
+      ramp.addColorStop(.47,`rgba(255,150,39,${heat*.92})`);
+      ramp.addColorStop(1,`rgba(226,60,13,${heat*.32})`);
+      ctx.fillStyle=ramp;
+      ctx.beginPath();
+      ctx.moveTo(foot-width,y);
+      ctx.bezierCurveTo(foot-width*1.2,y-height*.36,foot+sway-width*.5,y-height*.47,foot+sway,y-height);
+      ctx.bezierCurveTo(foot+sway+width*.29,y-height*.48,foot+width*1.4,y-height*.43,foot+width,y);
+      ctx.closePath();
+      ctx.fill();
+    }
+  }
+  for(let i=0;i<8;i++){
+    const sx=x+(signal(86,i)-.5)*(28+43*age),sy=y-6-signal(87,i)*(17+50*age);
+    const alpha=(1-age)**2*(.55+.45*signal(88,i));
+    softLight(ctx,sx,sy,4,'255,115,40',alpha*.8);
+    ctx.fillStyle=`rgba(255,211,125,${alpha})`;
+    ctx.fillRect(sx,sy,1.8,1.8);
+  }
+}
+
+function paintImpactEdge(ctx,x,y,nx,ny,power,age,scale,color) {
+  const progress=age/.52;
+  const radius=(8+38*progress)*scale;
+  const direction=Math.atan2(ny,nx);
+  const alpha=(1-progress)**1.5*power;
+  const rgb=`${color>>16},${color>>8&255},${color&255}`;
+  ctx.save();
+  ctx.lineCap='round';
+  ctx.beginPath();
+  ctx.arc(x+nx*4*scale,y+ny*4*scale,radius,direction-1.05,direction+1.05);
+  ctx.strokeStyle=`rgba(${rgb},${clamp(alpha*.75)})`;
+  ctx.lineWidth=7*scale;
+  ctx.stroke();
+  ctx.strokeStyle=`rgba(255,244,218,${clamp(alpha*.84)})`;
+  ctx.lineWidth=2.3*scale;
+  ctx.stroke();
+  ctx.restore();
 }
 
 function paintElementBurst(ctx,x,y,nx,ny,power,age,scale,color,kind) {

@@ -1,3 +1,10 @@
+## 2.1.26
+
+- Make tokens rock briefly when struck by a die and improve the visibility of themed impact particles.
+- Leave visible flames, smoke, or frost crystals behind moving tokens before the effects fade.
+- Use the appropriate Foundry context menu API on v13 and v14.
+- See [the 2.1.26 release notes](docs/V2.1.26_STABLE_RELEASE.md).
+
 ## 2.1.25
 
 - Draw a visible burst at dice impact on every visible token, including tokens without animated frames.
