@@ -313,6 +313,7 @@ test("dice audio prefetches at startup and plays the first roll after trusted in
   const activation = {isActive: false};
   const fetched = [];
   const played = [];
+  const voiceSettings = new Map();
   let contexts = 0;
   let decoded = 0;
   let sound = false;
@@ -323,11 +324,11 @@ test("dice audio prefetches at startup and plays the first roll after trusted in
     performance: {now: () => 0},
     navigator: {userActivation: activation},
     window: {addEventListener(name, handler) { handlers.set(name, handler); }},
-    game: {settings: {get: (_id, key) => key === "diceSound" ? sound : undefined}},
+    game: {settings: {get: (_id, key) => key === "diceSound" ? sound : voiceSettings.get(key)}},
     foundry: {utils: {getRoute: file => file}},
     async fetch(file) {
       fetched.push(file);
-      return {ok: true, arrayBuffer: async () => file};
+      return {ok: file !== "world/missing.wav", arrayBuffer: async () => file};
     },
     AudioContext: class {
       state = "suspended";
@@ -370,6 +371,22 @@ test("dice audio prefetches at startup and plays the first roll after trusted in
   roll({kind: "token", index: 0, power: .25, voice: "male"}, 1);
   await new Promise(setImmediate);
   assert.deepEqual(played, ["modules/adventurers-tome/assets/dice/roll-2.wav", "modules/adventurers-tome/assets/dice/token.wav"]);
+
+  voiceSettings.set("diceVoiceMale2", "world/voice-a.wav");
+  voiceSettings.set("diceVoiceMale3", "world/voice-b.wav");
+  voiceSettings.set("diceVoiceFemale2", "world/missing.wav");
+  audio.primeVoices("male");
+  audio.primeVoices("female");
+  await new Promise(setImmediate);
+  const hit = voice => ({kind: "token", index: 0, power: .25, voice});
+  for (const [voice, random] of [["male", .99], ["male", .99], ["male", .01], ["female", .99]]) {
+    audio.contactAudio({sound: true, voiceFrequency: "every"}, () => random)(hit(voice), 1);
+  }
+  await new Promise(setImmediate);
+  assert.deepEqual(played.slice(2).filter(file => !file.endsWith("/token.wav")), [
+    "world/voice-b.wav", "world/voice-a.wav", "modules/adventurers-tome/assets/dice/voice-male-1.wav",
+    "modules/adventurers-tome/assets/dice/voice-female-1.wav"
+  ]);
 });
 
 test("the packaged sound banks have 30 table contacts and three token contacts", () => {

@@ -58,11 +58,12 @@ function startGesture(event,data) {
   try {gesture.board.setPointerCapture?.(gesture.id);} catch { /* Document listeners still handle the gesture. */ }
 }
 
-function show(points, flag) {
+function show(points, flag, footsteps=false) {
   preview ??= canvas.interface.addChild(new PIXI.Graphics());
   preview.eventMode='none';
   preview.clear();
-  if (points.length) {
+  if (footsteps) api().partyTravel.drawPartyFootsteps(preview,points);
+  else if (points.length) {
     preview.lineStyle(4,0xe9ba61,0.95).moveTo(points[0].x,points[0].y);
     for (const point of points.slice(1)) preview.lineTo(point.x,point.y);
   }
@@ -138,7 +139,7 @@ function pointerMove(event) {
     const flag=onMap?flagAt(coords(event)):null;
     if (flag) {
       if (!flagTooltip) flagTooltip={board:board(),previous:board().title};
-      flagTooltip.board.title=flag.canMove?`${flag.label} · Drag to move`:(flag.label||'Party');
+      flagTooltip.board.title=flag.canMove?`${flag.label} · Drag to move · P for actions`:`${flag.label||'Party'} · P for actions`;
     } else if (flagTooltip) {flagTooltip.board.title=flagTooltip.previous;flagTooltip=null;}
     return;
   }
@@ -159,7 +160,7 @@ function pointerMove(event) {
     const flag={x:point.x-gesture.offset.x,y:point.y-gesture.offset.y};
     if (canvas.dimensions.rect.contains(flag.x,flag.y)) {
       gesture.points.push(flag);
-      show([handle.flag,...gesture.points],flag);
+      show([handle.flag,...gesture.points],flag,true);
     }
   } else if (kind==='travel') {
     const nearest=nearestOnPath(handle.leg.points,point);

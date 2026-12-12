@@ -6,10 +6,66 @@ const PIN='notePinStyle';
 const BOOK='icons/svg/book.svg';
 const MAP_ART='modules/adventurers-tome/assets/';
 const loadedPinIcons=new WeakSet();
+const groundPins=new WeakMap();
 const styles={inherit:'World default',standard:'Foundry default',borderless:'Borderless'};
 const esc=value=>foundry.utils.escapeHTML(String(value??''));
 const dialog=()=>foundry.applications.api.DialogV2;
 const fail=error=>ui.notifications.error(error.message);
+
+function removeGroundPin(note){
+  const pin=groundPins.get(note);
+  if(pin&&!pin.destroyed)pin.destroy({children:true});
+  groundPins.delete(note);
+}
+
+function drawGroundPin(note,icon){
+  const primary=globalThis.canvas?.primary;
+  if(!primary||!icon.icon||!icon.border||note.isPreview)return;
+  const previous=groundPins.get(note);
+  if(previous?.source===icon&&!previous.destroyed)return;
+  removeGroundPin(note);
+
+  // Keep the original control in the Notes layer for hit testing and tooltips.
+  const pin=new PIXI.Container();
+  pin.source=icon;
+  pin.eventMode='none';
+  pin.elevation=primary.background?.elevation??canvas.level?.elevation?.base??0;
+  pin.sortLayer=primary.constructor.SORT_LAYERS.TOKENS-1;
+  const artwork=[icon.bg,icon.icon,icon.border];
+  const copies=[
+    new PIXI.Graphics(icon.bg.geometry),
+    new PIXI.Sprite(icon.icon.texture),
+    new PIXI.Graphics(icon.border.geometry)
+  ];
+  pin.addChild(...copies);
+  for(let i=0;i<artwork.length;i++){
+    copies[i].alpha=artwork[i].alpha;
+    artwork[i].alpha=0;
+  }
+  const render=pin.render;
+  pin.render=function(renderer){
+    if(note.destroyed||icon.destroyed||!note.worldVisible||!icon.visible)return;
+    // Foundry can refresh the control after the Note hook, e.g. after changing icon size.
+    const x=note.position.x+icon.position.x-icon.pivot.x;
+    const y=note.position.y+icon.position.y-icon.pivot.y;
+    for(let i=0;i<artwork.length;i++){
+      const source=artwork[i], copy=copies[i];
+      copy.visible=source.visible&&source.renderable;
+      copy.tint=source.tint;
+      copy.position.set(x+source.position.x,y+source.position.y);
+    }
+    const picture=copies[1];
+    picture.texture=icon.icon.texture;
+    picture.width=icon.icon.width;
+    picture.height=icon.icon.height;
+    picture.anchor.copyFrom(icon.icon.anchor);
+    this.alpha=note.worldAlpha*icon.alpha;
+    this.updateTransform();
+    render.call(this,renderer);
+  };
+  primary.addChild(pin);
+  groundPins.set(note,pin);
+}
 
 function applyPinStyle(note){
   const icon=note.controlIcon;
@@ -25,6 +81,7 @@ function applyPinStyle(note){
   const borderless=(style&&style!=='inherit'?style:defaultStyle)==='borderless';
   icon.bg.visible=!borderless;
   if(icon.border)icon.border.renderable=!borderless;
+  drawGroundPin(note,icon);
   if(!legacy||!icon.icon||loadedPinIcons.has(icon))return;
   const entry=note.document.entry;
   const profile=entry?.flags?.[ID]?.worldProfile || globalThis.ATTestAI?.modules.get(ID)?.api?.getWorldProfile?.(entry);
@@ -660,6 +717,7 @@ Hooks.on('preCreateScene',(scene,data,options)=>{
 });
 Hooks.on('drawNote',applyPinStyle);
 Hooks.on('refreshNote',applyPinStyle);
+Hooks.on('destroyNote',removeGroundPin);
 Hooks.on('renderNoteConfig',pinField);
 Hooks.on('renderSceneNavigation',renderSceneNav);
 Hooks.on('adventurersTomeLauncherReady',refreshSceneNavControls);

@@ -2,6 +2,7 @@ const ID = "adventurers-tome";
 const directory = `modules/${ID}/assets/dice/`;
 const recordings = ["roll-2.wav", "roll-3.wav", "roll-1.wav"];
 const banks = new Map();
+const lastVoice = new Map();
 let localContext;
 let unlockRegistered = false;
 
@@ -34,14 +35,15 @@ function loadBank(file) {
   // Prefetch file bytes at startup and decode only once the browser has accepted input.
   const context = localContext;
   if (!context) return Promise.resolve(null);
-  return bank.decoded ??= bank.bytes.then(bytes => bytes && context.decodeAudioData(bytes)).catch(() => null);
+  return bank.decoded ??= bank.bytes.then(bytes => bytes && context.decodeAudioData(bytes))
+    .then(buffer => (bank.buffer = buffer)).catch(() => null);
 }
 
-function play(file, gain, {offset = 0, duration, rate = 1, pan = 0} = {}) {
+function play(file, gain, {offset = 0, duration, rate = 1, pan = 0, maxDelay = 120} = {}) {
   if (localContext?.state !== "running" || gain <= 0) return;
   const requested = performance.now();
   void loadBank(file).then(buffer => {
-    if (!buffer || performance.now() - requested > 120 || offset >= buffer.duration) return;
+    if (!buffer || performance.now() - requested > maxDelay || offset >= buffer.duration) return;
     const source = localContext.createBufferSource();
     const volume = localContext.createGain();
     const stereo = localContext.createStereoPanner();
@@ -66,9 +68,23 @@ export function primeDiceReaction(file) {
 function voiceFiles(group) {
   if (group !== "male" && group !== "female") return [];
   const suffix = group === "male" ? "Male" : "Female";
-  return [directory + `voice-${group}-1.wav`,
+  const files = [directory + `voice-${group}-1.wav`,
     game.settings.get(ID, `diceVoice${suffix}2`),
-    game.settings.get(ID, `diceVoice${suffix}3`)].filter(Boolean);
+    game.settings.get(ID, `diceVoice${suffix}3`)];
+  return [...new Set(files.map(file => typeof file === "string" ? file.trim() : "").filter(Boolean))];
+}
+
+function playVoice(group, customSound, volume, pan, random) {
+  const files = group === "custom" && customSound ? [customSound] : voiceFiles(group);
+  if (!files.length || localContext?.state !== "running" || volume <= 0) return false;
+  for (const file of files) void loadBank(file);
+  const ready = files.filter(file => banks.get(file)?.buffer);
+  // A stale world file must not displace a clip that was successfully decoded.
+  const choices = ready.length > 1 ? ready.filter(file => file !== lastVoice.get(group)) : ready;
+  const file = choices[Math.floor(random() * choices.length)] ?? files[0];
+  lastVoice.set(group, file);
+  play(file, volume * .37, {pan, maxDelay: 240});
+  return true;
 }
 
 export function contactAudio(preferences, random) {
@@ -84,12 +100,10 @@ export function contactAudio(preferences, random) {
       const choice = Math.floor(random() * 3);
       const impactGain = volume * (.55 + contact.power * .4) / Math.sqrt(Math.max(1, count / 4));
       play(directory + "token.wav", impactGain, {offset: choice * .12, duration: .12, pan});
-      const customSound = typeof contact.sound === "string" ? contact.sound.trim() : "";
-      const voices = contact.voice === "custom" && customSound ? [customSound] : voiceFiles(contact.voice);
       const occasional = preferences.voiceFrequency === "occasional" && !playedOccasionalVoice;
-      if (voices.length && (preferences.voiceFrequency === "every" || occasional && random() < .105)) {
-        playedOccasionalVoice = occasional;
-        play(voices[Math.floor(random() * voices.length)], volume * .37, {pan});
+      if (preferences.voiceFrequency === "every" || occasional && random() < .105) {
+        const customSound = typeof contact.sound === "string" ? contact.sound.trim() : "";
+        if (playVoice(contact.voice, customSound, volume, pan, random)) playedOccasionalVoice = occasional;
       }
     } else if (!startedDice.has(contact.index)) {
       startedDice.add(contact.index);

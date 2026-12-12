@@ -60,17 +60,17 @@ function basicRouteView(state=travelState()) {
 }
 
 function basicFlagHandle(state=travelState()) {
-  if (!game.user?.isGM) return null;
+  if (!game.user) return null;
   const last=travelResolveStop(state.stops.at(-1));
   const flag=state.basicFlag||(last&&{x:last.note.x,y:last.note.y,sceneId:last.scene.id});
-  return flag?.sceneId===globalThis.canvas?.scene?.id ? {groupId:'basic-party',label:'Party',flag,basic:true,canMove:true,
+  return flag?.sceneId===globalThis.canvas?.scene?.id ? {groupId:'basic-party',label:'Party',flag,basic:true,canMove:game.user.isGM,
     original:JSON.stringify(state)} : null;
 }
 
 async function moveBasicFlag(handle,points) {
   const scene=globalThis.canvas?.scene;
   const current=basicFlagHandle();
-  if (!current || travelSaving || travelApi()?.travelPlanner?.controlled() || current.original!==handle.original || scene?.id!==handle.flag.sceneId) {
+  if (!game.user?.isGM || !current || travelSaving || travelApi()?.travelPlanner?.controlled() || current.original!==handle.original || scene?.id!==handle.flag.sceneId) {
     throw Error('The party flag changed. Drag it again.');
   }
   if (!travelApi()?.travelPlanner?.canShareScene(scene.id)) throw Error('Share this map with players or use Travel Planner to move the flag on a private map.');
@@ -86,9 +86,6 @@ async function moveBasicFlag(handle,points) {
   travelSaving=true;
   try {await game.settings.set(TRAVEL_MODULE,TRAVEL_SETTING,{...shared,...next,previousArrival});}
   finally {travelSaving=false;}
-  const markerAt=travelApi()?.travelPlanner?.markerAt;
-  const arrival=markerAt?.(scene,path.at(-1),game.user);
-  if(arrival&&arrival.id!==markerAt(scene,current.flag,game.user)?.id)offerMarkerScenes({sceneId,noteId:arrival.id});
 }
 
 function basicUndoLabel(sceneId, original) {
@@ -269,6 +266,38 @@ function drawDashes(graphic,points,width,color,opacity) {
   for (let start=0;start<total;start+=21) strokePath(graphic,sliceTravelPath(points,start,Math.min(start+13,total)));
 }
 
+function drawPartyFootsteps(graphic,points,color=0x5b5348,opacity=.8) {
+  const total=pathLength(points);
+  const scale=travelFlagScale();
+  const spacing=Math.max(16*scale,total/1200);
+  let next=spacing*.45;
+  let step=0;
+  for(let index=1;index<points.length;index++){
+    const from=points[index-1],to=points[index];
+    const distance=Math.hypot(to.x-from.x,to.y-from.y);
+    if(!distance)continue;
+    const dx=(to.x-from.x)/distance,dy=(to.y-from.y)/distance;
+    for(;next<distance;next+=spacing){
+      const side=step++%2?1:-1;
+      const x=from.x+dx*next-dy*5*scale*side;
+      const y=from.y+dy*next+dx*5*scale*side;
+      graphic.lineStyle(.65*scale,0xe8dbc0,opacity*.7).beginFill(color,opacity);
+      for(const [offset,length,width] of [[2.3,3.8,2.2],[-3.1,1.8,1.65]]){
+        const shape=[];
+        for(let i=0;i<8;i++){
+          const angle=i*Math.PI/4;
+          const along=(offset+Math.cos(angle)*length)*scale;
+          const across=Math.sin(angle)*width*scale;
+          shape.push(x+dx*along-dy*across,y+dy*along+dx*across);
+        }
+        graphic.drawPolygon(shape);
+      }
+      graphic.endFill();
+    }
+    next-=distance;
+  }
+}
+
 function animateDash(graphic,points) {
   const total=pathLength(points);
   if (total<1) return;
@@ -376,12 +405,12 @@ function travelDraw() {
     const color = colors[index % colors.length];
     const last = points.at(-1), local=cursor||last||retained;
     const current=mode==='free'?flag||retained:!showPath&&!canvas.visibility?.testVisibility(local||{x:0,y:0},{tolerance:0}) ? null : local;
-    const confirmedColor=markColor??(completed?0x9b9b9b:0x67d57c), confirmedOpacity=markColor?0.75:completed?0.46:0.95;
+    const confirmedOpacity=markColor?0.75:completed?0.46:0.95;
     if(mode==='free') {
       for (const segment of trail) {
         const past=completed||segment.completed;
         const highlight=markColor??segment.markColor;
-        drawDashes(graphic,segment.points,3,highlight??(past?0x9b9b9b:0x67d57c),highlight?0.75:past?0.36:0.65);
+        drawPartyFootsteps(graphic,segment.points,highlight??0x5b5348,highlight?0.85:past?0.48:0.88);
       }
       if (game.user.isGM) {
         if (leg) drawDashes(graphic,leg.points,2,0xb8b8ad,0.74);
@@ -398,9 +427,9 @@ function travelDraw() {
     } else if(showPath){
       for(const [row,to] of points.slice(1).entries()){
         const from=points[row];
-        if(from&&to&&!breaks.includes(row+1)&&!trail.some(leg=>leg.from?.noteId===from.id&&leg.to?.noteId===to.id)) drawDashes(graphic,[from,to],4,confirmedColor,confirmedOpacity);
+        if(from&&to&&!breaks.includes(row+1)&&!trail.some(leg=>leg.from?.noteId===from.id&&leg.to?.noteId===to.id)) drawPartyFootsteps(graphic,[from,to],markColor,confirmedOpacity);
       }
-      for(const segment of trail) drawDashes(graphic,segment.points,4,markColor??segment.markColor??confirmedColor,segment.markColor?0.75:confirmedOpacity);
+      for(const segment of trail) drawPartyFootsteps(graphic,segment.points,markColor??segment.markColor,segment.markColor?0.75:confirmedOpacity);
       const first=ahead[0];
       let known=current&&!retained&&first ? leg ? sliceTravelPath(leg.points,leg.distance||0,pathLength(leg.points)) : [current,first] : [];
       if(known.length){
@@ -870,7 +899,7 @@ Hooks.once("init", () => {
 function attachPartyTravel() {
   const api = travelApi();
   if (!api?.canView || api.partyTravel) return;
-  api.partyTravel = Object.freeze({location:travelLocationInfo, mapActions, state:travelState, resolve:travelResolveStop, isLocation:travelIsLocation, isWaypoint:travelIsWaypoint, drawFlag,createFlagGraphic,visibleMarkerName:visibleMapMarkerName,
+  api.partyTravel = Object.freeze({location:travelLocationInfo, mapActions, state:travelState, resolve:travelResolveStop, isLocation:travelIsLocation, isWaypoint:travelIsWaypoint, drawFlag,drawPartyFootsteps,createFlagGraphic,visibleMarkerName:visibleMapMarkerName,
     basicRouteView,basicFlagHandle,moveBasicFlag,basicUndoAction,mapLinkedScenes,openMarkerScenes,offerMarkerScenes,flagScale:travelFlagScale,editFlagSize:editTravelFlagSize,
     mapLinkedScene:pin=>mapLinkedScenes(pin)[0]||null,
     refresh:refreshPartyTravel});

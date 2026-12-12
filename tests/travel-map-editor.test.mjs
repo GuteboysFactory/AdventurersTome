@@ -96,7 +96,7 @@ test('board gestures save only on release, snap the flag to the route and accept
   const flags=[];
   const flagHandle={flag:{x:100,y:100}};
   let flagSize=1;
-  const api={partyTravel:{drawFlag(){},createFlagGraphic:()=>{const flag=new Graphics();flags.push(flag);return flag;},isWaypoint:()=>true,flagScale:()=>flagSize},
+  const api={partyTravel:{drawFlag(){},drawPartyFootsteps(){},createFlagGraphic:()=>{const flag=new Graphics();flags.push(flag);return flag;},isWaypoint:()=>true,flagScale:()=>flagSize},
     travelPlanner:{routeHandles:()=>[handle],groupStart:()=>handle.leg.points[0],editOnMap:receive,freeHandles:()=>[]}};
   const board={setPointerCapture(){},hasPointerCapture:()=>true,releasePointerCapture(){}};
   const event=(x,y)=>({clientX:x,clientY:y,button:0,pointerId:1,target:board,preventDefault(){},stopImmediatePropagation(){}});

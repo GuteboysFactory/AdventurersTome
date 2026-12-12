@@ -7,6 +7,13 @@ const SHARED = 'partyTravelV1';
 const MARKS = 'personalTravelMarksV1';
 const routeColors = {amber:['Amber',0xe7ab50],blue:['Blue',0x71b9fb],violet:['Violet',0xc092e9],rose:['Rose',0xe784a1]};
 const MOVE_QUERY='adventurersTome.movePartyFlag';
+const MARK_QUERY='adventurersTome.markPartyStop';
+const stopMarkers={
+  camp:{label:'Set up camp',name:'Camp',icon:'fire'},
+  event:{label:'Mark an event',name:'Travel event',icon:'explosion'},
+  encounter:{label:'Mark an encounter (GM only)',name:'Encounter',icon:'sword',private:true},
+  discovery:{label:'Mark a discovery',name:'Discovery',icon:'eye',gmOnly:true}
+};
 const querySenders=new WeakMap();
 const eventDialogs=new Set();
 const api = () => globalThis.ATTestAI.modules.get(ID)?.api;
@@ -98,7 +105,7 @@ async function commit(command, original, expectedShared) {
   const persisted = readPlan(), shared = readShared();
   if (!game.user.isGM || saving || (shared.plannerOwner && shared.plannerOwner !== owner)) throw Error('The travel plan is being controlled by another GM.');
   if (JSON.stringify(persisted) !== original) throw Error('The travel plan changed. Open the decision again.');
-  if (expectedShared!==undefined && JSON.stringify(shared)!==expectedShared) throw Error('The party flag changed. Right-click it again.');
+  if (expectedShared!==undefined && JSON.stringify(shared)!==expectedShared) throw Error('The party flag changed. Point at it and press P again.');
   if (command.pin && !api().partyTravel.isWaypoint(api().partyTravel.resolve(command.pin)?.note)) throw Error('That map waypoint is no longer available.');
   if (persisted?.enabled && persisted.mode!=='free' && ['arrive','position'].includes(command.type)) {
     const group=persisted.groups.find(group=>group.id===command.groupId)||persisted.groups[0];
@@ -154,13 +161,11 @@ async function commit(command, original, expectedShared) {
     saving = false;
     api().partyTravel.refresh();
   }
-  if (['arrive','position','travel','freeTravel'].includes(command.type) &&
+  if (['arrive','position'].includes(command.type) &&
       game.user.isGM && game.user.id===owner && game.world.id===world) {
     const arrival = next.logs.at(-1);
     const group = next.groups.find(group=>group.id===command.groupId) || next.groups[0];
-    const previousGroup = persisted?.groups?.find(row=>row.id===group.id);
-    const repeat = command.type==='freeTravel' && previousGroup?.lastDroppedMarker===pinKey(arrival?.pin);
-    if (arrival?.kind==='arrival' && arrival.id.startsWith(commandId+':') && !group.pending && !repeat) {
+    if (arrival?.kind==='arrival' && arrival.id.startsWith(commandId+':') && !group.pending) {
       api().partyTravel.offerMarkerScenes(arrival.pin);
     }
   }
@@ -345,11 +350,9 @@ async function saveFlagMove(data, user) {
     data.points.some(point=>!Number.isFinite(point?.x)||!Number.isFinite(point?.y)||!bounds.contains(point.x,point.y))) throw Error('Draw the route inside this map.');
   const points=data.points.map(({x,y})=>({x,y}));
   const note=dropMarker(scene,points.at(-1),user);
-  if (note) points[points.length-1]={x:note.x,y:note.y};
   const path=compactPath([{x:start.x,y:start.y},...points],0.5);
   if (pathLength(path)<0.5) return true;
   await commit({type:'freeTravel',groupId:group.id,sceneId:scene.id,points:path,marker:note?{sceneId:scene.id,noteId:note.id}:null},JSON.stringify(plan));
-  if (readPlan()?.groups?.find(row=>row.id===group.id)?.pending) void presentArrival(group.id).catch(error=>ui.notifications.warn(error.message));
   return true;
 }
 
@@ -360,7 +363,7 @@ function queueFlagMove(data,user) {
 }
 
 function rememberFlagMover(senderId,_queryId,name,data) {
-  if (name===MOVE_QUERY && data && typeof data==='object') querySenders.set(data,senderId);
+  if ([MOVE_QUERY,MARK_QUERY].includes(name) && data && typeof data==='object') querySenders.set(data,senderId);
 }
 
 async function handleFlagMove(data) {
@@ -383,6 +386,80 @@ async function moveFlag(handle, points) {
   return gm.query(MOVE_QUERY,data,{timeout:15000});
 }
 
+function stopMarkerTarget(data,user) {
+  const marker=Object.hasOwn(stopMarkers,data?.kind)?stopMarkers[data.kind]:null;
+  const shared=readShared();
+  const group=shared.plannerOwner===game.user.id?readPlan()?.groups.find(row=>row.id===data?.groupId):null;
+  const scene=game.scenes.get(data?.sceneId);
+  const current=group?groupPosition(group):!shared.plannerOwner&&data?.groupId==='basic-party'?
+    (shared.basicFlag||pinPosition(shared.stops?.at(-1))):null;
+  if (!game.user.isGM||!marker||!scene||!current||current.sceneId!==scene.id||
+      ![data.x,data.y].every(Number.isFinite)||segmentLength(data,current)>.5||
+      !(scene.getDimensions?.()||scene.dimensions)?.rect?.contains(current.x,current.y)) {
+    throw Error('The flag changed. Point at it and press P again.');
+  }
+  if (!user?.isGM) {
+    const actor=driverCharacter(user);
+    const members=group?.memberIds??groupActors().map(row=>row.id);
+    const member=actor&&(members.includes(actor.id)||!group&&!members.length);
+    if (!user?.active||marker.private||marker.gmOnly||!canShareScene(scene.id)||user.viewedScene!==scene.id||
+        !member||!actor.testUserPermission(user,'OWNER')) throw Error('Only a member of this party can mark a stop here.');
+  } else if (user.id!==game.user.id||canvas.scene?.id!==scene.id) {
+    throw Error('Open the party flag’s map first.');
+  }
+  return {scene,current,marker};
+}
+
+async function saveStopMarker(data,user) {
+  const {scene,current,marker}=stopMarkerTarget(data,user);
+  const x=Math.round(current.x),y=Math.round(current.y);
+  if (scene.notes.contents.some(note=>note.x===x&&note.y===y&&note.flags?.[ID]?.partyStop?.groupId===data.groupId&&
+      note.flags[ID].partyStop.kind===data.kind)) return;
+  const {NONE,OBSERVER}=CONST.DOCUMENT_OWNERSHIP_LEVELS;
+  const entry=await JournalEntry.create({name:marker.name,ownership:{default:marker.private?NONE:OBSERVER}});
+  if (!entry) throw Error('Could not create the stop marker.');
+  try {
+    stopMarkerTarget(data,user);
+    const [note]=await scene.createEmbeddedDocuments('Note',[{entryId:entry.id,text:marker.name,x,y,
+      texture:{src:`icons/svg/${marker.icon}.svg`},flags:{[ID]:{notePinStyle:'borderless',partyStop:{kind:data.kind,groupId:data.groupId}}}}]);
+    if (!note) throw Error('Could not place the stop marker.');
+  } catch (error) {
+    await entry.delete();
+    throw error;
+  }
+}
+
+function queueStopMarker(data,user) {
+  const result=flagMoves.then(()=>saveStopMarker(data,user));
+  flagMoves=result.catch(()=>{});
+  return result;
+}
+
+async function handleStopMarker(data) {
+  await Promise.resolve();
+  const sender=game.users.get(querySenders.get(data));
+  querySenders.delete(data);
+  const gm=readShared().plannerOwner||game.users.activeGM?.id;
+  if (gm!==game.user.id||!sender||sender.isGM) throw Error('The GM could not verify this stop.');
+  await queueStopMarker(data,sender);
+  return true;
+}
+
+async function markStop(handle,kind) {
+  const {sceneId,x,y}=handle.flag;
+  const data={groupId:handle.groupId,sceneId,x,y,kind};
+  if (game.user.isGM) return queueStopMarker(data,game.user);
+  const gm=game.users.get(readShared().plannerOwner)||game.users.activeGM;
+  if (!gm?.active||typeof gm.query!=='function') throw Error('A GM needs to be connected to place this marker.');
+  return gm.query(MARK_QUERY,data,{timeout:15000});
+}
+
+function partyFlagMenu(handle) {
+  const quick=Object.entries(stopMarkers).filter(([,marker])=>game.user.isGM||(!marker.gmOnly&&!marker.private))
+    .map(([kind,{label}])=>({label,run:()=>markStop(handle,kind)}));
+  return game.user.isGM?[...quick,...flagActions(handle.groupId)]:driverCharacter(game.user)?quick:[];
+}
+
 function routeHandles() {
   if (!active() || !canvas?.ready || !canvas.scene) return [];
   const plan=readPlan(), original=JSON.stringify(plan);
@@ -396,8 +473,7 @@ async function editOnMap(handle, change) {
   if (!active()||canvas.scene?.id!==handle.leg.sceneId) throw Error('Open the active route on its original map.');
   const {groupId,original,pin,leg}=handle;
   if (change.kind==='travel') {
-    await commit({type:'travel',groupId,pin,leg,distance:change.distance},original);
-    return presentArrival(groupId);
+    return commit({type:'travel',groupId,pin,leg,distance:change.distance},original);
   }
   const start=groupStart(handle), total=pathLength(leg.points);
   const create=(target,points)=>({target:pinKey(target),sceneId:leg.sceneId,points:compactPath(points),distance:0});
@@ -484,7 +560,7 @@ async function chooseDriver(group,original,{basic=false,expectedShared,sceneId=g
 
 function chooseBasicDriver() {
   const persisted=readPlan(),shared=readShared(),flag=api().partyTravel.basicFlagHandle();
-  if (active()||shared.plannerOwner||!flag) throw Error('The party flag changed. Right-click it again.');
+  if (active()||shared.plannerOwner||!flag) throw Error('The party flag changed. Point at it and press P again.');
   const group=(persisted?.id?persisted:initialize()).groups[0];
   return chooseDriver(group,JSON.stringify(persisted),{basic:true,expectedShared:JSON.stringify(shared),sceneId:flag.flag.sceneId});
 }
@@ -627,7 +703,7 @@ async function openPlanner(sessionId = '') {
         ${group.pending ? `<p>Waiting for GM · <b>${esc(group.pending.event.title)}</b></p>`:
           group.queue[0] && (!free || !group.queue[0].final) ? `<p>Next waypoint · <b>${esc(pinName(group.queue[0].pin))}</b></p>` : ''}
         ${final ? `<p>Final destination · <b>${esc(pinName(final))}</b></p>`:''}
-        ${free?'<p>Right-click a flag to share an approximate goal area or manage its group. Right-click a marker to attach an event.</p>':''}
+        ${free?'<p>Point at a flag and press P to mark a stop, share an approximate goal area, or manage its group. Right-click a map marker to attach an event.</p>':''}
         ${queue?`<label>Planned waypoints<select name="queue">${queue}</select></label>`:''}
         ${rows.length?`<label>World location pin<select name="pin">${pinOptions(rows)}</select></label>`:''}`:''}`});
       if (!result) break;
@@ -956,13 +1032,16 @@ function accessibleTrailScene(id) {
 Hooks.once('init',()=>{
   game.settings.register(ID,PRIVATE,{scope:'user',config:false,type:Object,default:{}});
   game.settings.register(ID,MARKS,{scope:'user',config:false,type:Object,default:{},onChange:()=>api()?.partyTravel?.refresh()});
-  if (globalThis.CONFIG?.queries) CONFIG.queries[MOVE_QUERY]=handleFlagMove;
+  if (globalThis.CONFIG?.queries) {
+    CONFIG.queries[MOVE_QUERY]=handleFlagMove;
+    CONFIG.queries[MARK_QUERY]=handleStopMarker;
+  }
 });
 function attachTravelPlanner() {
   const tome = api();
   if (!tome?.partyTravel || tome.travelPlanner) return;
   tome.travelPlanner = Object.freeze({active,routes,routeHandles,editOnMap,groupStart,history,openHistory,archiveBasic,mapActions,open:openPlanner,logRows,handleBasic,
-    freeHandles,moveFlag,flagActions,routeUndoAction,routeRecordsAction,routeMarkColors,setGoalArea,canShareScene,markerAt:dropMarker,
+    freeHandles,moveFlag,flagActions,partyFlagMenu,routeUndoAction,routeRecordsAction,routeMarkColors,setGoalArea,canShareScene,markerAt:dropMarker,
     sync:()=>active()?commit({type:'refresh'},JSON.stringify(readPlan())):undefined,
     controlled:()=>Boolean(active()||readShared()?.plannerOwner)});
   document.addEventListener('click',event=>{

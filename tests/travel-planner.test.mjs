@@ -271,20 +271,23 @@ test('only the authenticated driver can move the flag, and only a marker drop tr
   const other={...player,id:'other',character:{...character,id:'arantor'}};
   const note=(id,x,y)=>({id,x,y,iconSize:32,entry:{name:id,ownership:{default:2}}});
   const first=note('bree',35,80),mark=note('bridge',100,80),finish=note('fornost',490,80);
-  const scene={id:'map',active:true,notes:{contents:[first,mark,finish]},dimensions:{rect:{contains:(x,y)=>x>=0&&x<1000&&y>=0&&y<1000}}};
+  const scene={id:'map',active:true,notes:{contents:[first,mark,finish]},dimensions:{rect:{contains:(x,y)=>x>=0&&x<1000&&y>=0&&y<1000}},
+    async createEmbeddedDocuments(_type,rows){this.notes.contents.push(...rows);return rows;}};
   const plan={...newTravelPlan('party',{stops:[bree],destination:fornost},['edrik','arantor']),mode:'free',enabled:true,dragVersion:'initial',sessionId:'session',
     events:{'map:bridge':{...check,id:'bridge-event',sceneId:'secret-scene'}}};
   plan.groups[0].driverId=player.id;
   const settings=new Map([['partyTravelV1',{plannerOwner:gm.id}],['privateTravelPlanV1',plan]]);
   const api={canView:()=>true,resolveEntry:()=>({ownership:{default:2}}),partyTravel:{isWaypoint:value=>Boolean(value),refresh(){},
     resolve:pin=>{const hit=scene.notes.contents.find(note=>note.id===pin?.noteId);return hit&&{note:hit,entry:hit.entry,scene};}}};
-  const users=[gm,player,other];
+  const outsider={...player,id:'outsider',character:{...character,id:'stranger'}};
+  const users=[gm,player,other,outsider];
   const game={user:gm,world:{id:'world'},users:{contents:users,get:id=>users.find(row=>row.id===id)},scenes:new Map([[scene.id,scene]]),
     settings:{get:(_id,key)=>settings.get(key),set:async (_id,key,value)=>settings.set(key,value)}};
   let n=0;
   const alerts=[];
   const ctx=vm.createContext({game,structuredClone,changeTravelPlan,newTravelPlan,pinKey,publicFreeTravelGoal,publicTravelPlan,compactPath,pathLength,segmentLength,sliceTravelPath,
     ATTestAI:{modules:{get:()=>({api})}},Hooks:{once(){}},ui:{notifications:{info:msg=>alerts.push(msg),warn:msg=>alerts.push(msg)}},
+    JournalEntry:{create:async()=>({id:'stop-journal'})},
     foundry:{utils:{randomID:()=>`id-${++n}`,escapeHTML:String},applications:{api:{DialogV2:{wait:async()=>false}}}},
     CONST:{DOCUMENT_OWNERSHIP_LEVELS:{OBSERVER:2,LIMITED:1,INHERIT:-1}}});
   vm.runInContext(src,ctx);
@@ -308,10 +311,22 @@ test('only the authenticated driver can move the flag, and only a marker drop tr
   assert.equal(settings.get('privateTravelPlanV1').groups[0].pending,null);
   assert.equal(privateRoute().length,2);
   assert.deepEqual(JSON.parse(JSON.stringify(settings.get('partyTravelV1').routes[0].flag)),{sceneId:'map',x:220,y:150});
+  const markStop=async (sender,kind,x=220)=>{
+    const data={groupId:'party',sceneId:'map',x,y:150,kind};
+    ctx.rememberFlagMover(sender,'query','adventurersTome.markPartyStop',data);
+    return ctx.handleStopMarker(data);
+  };
+  await assert.rejects(markStop('outsider','camp'),/member/);
+  await assert.rejects(markStop('player','encounter'),/member/);
+  await assert.rejects(markStop('player','camp',240),/flag changed/);
+  await Promise.all([markStop('other','camp'),markStop('player','camp')]);
+  const camps=scene.notes.contents.filter(note=>note.flags?.['adventurers-tome']?.partyStop?.kind==='camp');
+  assert.equal(camps.length,1);
+  assert.deepEqual([camps[0].x,camps[0].y],[220,150]);
   await move('player',[{x:100,y:80}]);
   assert.equal(settings.get('privateTravelPlanV1').groups[0].pending.event.sceneId,'secret-scene');
   assert.deepEqual(privateRoute(),[{pin:fornost,final:true}]);
-  assert.match(alerts[0],/Party arrived at bridge/);
+  assert.deepEqual(alerts,[]);
   assert.doesNotMatch(JSON.stringify(settings.get('partyTravelV1')),/secret-scene|Hidden ambush/);
 
   const commit=command=>ctx.commit(command,JSON.stringify(settings.get('privateTravelPlanV1')));

@@ -1,3 +1,11 @@
+## 2.1.29
+
+- Open the party flag menu by pointing at the flag and pressing P. Players and GMs can mark camps and events where the flag stands.
+- Show footprints along travelled routes and place the flag where it is released during free travel. Arrival actions are available from the flag menu.
+- Draw map markers beneath tokens and keep the party flag in the foreground.
+- Choose among playable token voice clips and skip unavailable files. Avoid repeating a clip when another is available.
+- See [the 2.1.29 release notes](docs/V2.1.29_STABLE_RELEASE.md).
+
 ## 2.1.28
 
 - Make rolling dice bounce off each other and off settled dice, taking their speed and direction into account.

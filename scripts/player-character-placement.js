@@ -1,6 +1,6 @@
 globalThis.ATTestAI.assertEnabled();
 const MODULE_ID='adventurers-tome',PLACEMENT_QUERY='adventurersTome.placeAssignedCharacter',REMOVAL_QUERY='adventurersTome.removeAssignedToken';
-let menu=null,hostedButton=null,hostedOriginal=null,menuEpoch=0,rightPress=null,pending=null;
+let menu=null,hostedButton=null,hostedOriginal=null,menuEpoch=0,rightPress=null,pending=null,flagPointer=null;
 const hostedMapButtons=new Set();
 const hiddenMapButtons=new Map();
 const board=()=>document.getElementById('board')||globalThis.canvas?.app?.canvas;
@@ -139,7 +139,7 @@ export async function placeExistingCharacter(actorId,point,modifiers={}){
 }
 Hooks.once('init',()=>{if(globalThis.CONFIG?.queries){CONFIG.queries[PLACEMENT_QUERY]=handlePlacementQuery;CONFIG.queries[REMOVAL_QUERY]=handleRemovalQuery;}});
 export function closeMenu(){menuEpoch++;menu?.remove();menu=null;for(const button of hostedMapButtons)button.remove();hostedMapButtons.clear();for(const [button,wasHidden] of hiddenMapButtons)button.hidden=wasHidden;hiddenMapButtons.clear();if(hostedButton?.isConnected&&hostedOriginal)hostedButton.replaceWith(hostedOriginal);else hostedButton?.remove();hostedButton=null;hostedOriginal=null;}
-function gmMenu(event,point,noteId,groupId){
+function gmMenu(event,point,noteId){
  const sceneId=canvas.scene.id,epoch=menuEpoch;
  const visibleMenus=()=>[...document.querySelectorAll('[role="menu"],#context-menu')].filter(el=>el.isConnected&&el.getClientRects().length&&el.getAttribute('aria-hidden')!=='true');
  const previousMenus=new Set(visibleMenus());
@@ -150,8 +150,8 @@ function gmMenu(event,point,noteId,groupId){
  setTimeout(()=>{
   if(epoch!==menuEpoch||!game.user?.isGM||canvas.scene?.id!==sceneId)return;
   const api=globalThis.ATTestAI.modules.get(MODULE_ID)?.api;
-  const actions=(groupId?api?.travelPlanner?.flagActions(groupId):api?.partyTravel?.mapActions?.({...point,sceneId},noteId))||[];
-  if((noteId||groupId)&&!actions.length)return;
+  const actions=api?.partyTravel?.mapActions?.({...point,sceneId},noteId)||[];
+  if(noteId&&!actions.length)return;
   const host=visibleMenus().reverse().find(el=>!previousMenus.has(el));
   let root=host;
   if(!root){root=document.createElement('section');root.className='at-player-character-menu';root.setAttribute('role','menu');root.setAttribute('aria-label','Map actions');document.body.append(root);menu=root;}
@@ -173,7 +173,7 @@ function gmMenu(event,point,noteId,groupId){
    dismiss();
    try{await run();}catch(error){ui.notifications.warn(error.message);}
   });
-  if(noteId||groupId){
+  if(noteId){
    const realmEdit=noteId&&host?.matches('.rg-scene-quick-menu')&&
     [...host.querySelectorAll('button[role="menuitem"]')].find(button=>button.textContent.trim()==='Edit');
    const buttons=actions.map(action=>{
@@ -234,13 +234,47 @@ function occupied(point,event){
  for(const door of canvas.controls?.doors?.children||[])if(door.visible!==false&&door.getBounds?.().contains?.(event.clientX,event.clientY))return true;
  return Boolean(canvas.controls?.ruler?.active);
 }
+function hoveredFlag(pointer){
+ if(!pointer||!globalThis.canvas?.ready||canvas.controls?.ruler?.active)return;
+ const {clientX,clientY}=pointer;
+ if(document.elementFromPoint(clientX,clientY)!==board())return;
+ const api=globalThis.ATTestAI.modules.get(MODULE_ID)?.api;
+ return api?.travelMapEditor?.flagAt(canvas.canvasCoordinatesFromClient({x:clientX,y:clientY}));
+}
+function openFlagMenu(event){
+ if(event.code!=='KeyP'||event.repeat||event.ctrlKey||event.metaKey||event.altKey||event.shiftKey||
+   event.target?.closest?.('input,textarea,select,[contenteditable=true]'))return;
+ const flag=hoveredFlag(flagPointer);
+ if(!flag)return;
+ const actions=globalThis.ATTestAI.modules.get(MODULE_ID)?.api?.travelPlanner?.partyFlagMenu(flag)||[];
+ if(!actions.length)return;
+ event.preventDefault();
+ event.stopImmediatePropagation();
+ closeMenu();
+ const root=document.createElement('section');
+ root.className='at-player-character-menu';
+ root.setAttribute('role','menu');
+ root.setAttribute('aria-label','Party flag actions');
+ for(const {label,run} of actions){
+  const button=document.createElement('button');
+  button.type='button';
+  button.setAttribute('role','menuitem');
+  button.textContent=label;
+  button.onclick=async()=>{closeMenu();try{await run();}catch(error){ui.notifications.warn(error.message);}};
+  root.append(button);
+ }
+ document.body.append(root);
+ menu=root;
+ root.style.left=Math.max(8,Math.min(flagPointer.clientX,window.innerWidth-root.offsetWidth-8))+'px';
+ root.style.top=Math.max(8,Math.min(flagPointer.clientY,window.innerHeight-root.offsetHeight-8))+'px';
+ root.firstElementChild.focus({preventScroll:true});
+}
 function openMenu(event){
  if(event.target!==board()||!globalThis.canvas?.ready||!canvas.scene||rightPress?.dragged||rightPress?.blocked)return;
  const point=canvas.canvasCoordinatesFromClient({x:event.clientX,y:event.clientY});
  if(!Number.isFinite(point.x)||!Number.isFinite(point.y)||!canvas.dimensions?.rect?.contains(point.x,point.y))return;
+ if(hoveredFlag(event)){event.preventDefault();event.stopImmediatePropagation();closeMenu();return;}
  if(game.user?.isGM&&!event.shiftKey&&!canvas.controls?.ruler?.active){
-  const flag=globalThis.ATTestAI.modules.get(MODULE_ID)?.api?.travelMapEditor?.flagAt(point);
-  if(flag){event.preventDefault();event.stopImmediatePropagation();closeMenu();gmMenu(event,point,null,flag.groupId);return;}
   const note=!canvas.tokens?.hover&&canvas.notes?.placeables?.find(object=>object.isVisible!==false&&object.visible!==false&&object.bounds?.contains?.(point.x,point.y));
   if(note?.document?.id){event.preventDefault();closeMenu();gmMenu(event,point,note.document.id);return;}
  }
@@ -276,8 +310,10 @@ function install(){
   rightPress=event.button===2&&event.target===board()?{x:event.clientX,y:event.clientY,pointerId:event.pointerId,dragged:false,blocked:Boolean(globalThis.canvas?.controls?.ruler?.active)}:null;
  },true);
  document.addEventListener('pointermove',event=>{
+  flagPointer=event.target===board()&&!event.buttons?{clientX:event.clientX,clientY:event.clientY}:null;
   if(rightPress&&event.pointerId===rightPress.pointerId&&(event.buttons&2)&&Math.hypot(event.clientX-rightPress.x,event.clientY-rightPress.y)>8){rightPress.dragged=true;closeMenu();}
  },true);
+ document.addEventListener('keydown',openFlagMenu,true);
  document.addEventListener('keydown',event=>{if(menu&&['Escape','Tab'].includes(event.key)){closeMenu();if(event.key==='Escape'){event.preventDefault();event.stopPropagation();}}},true);
  for(const hook of ['canvasPan','canvasTearDown','canvasReady'])Hooks.on(hook,()=>{closeMenu();rightPress=null;});
 }

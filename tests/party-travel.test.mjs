@@ -22,15 +22,17 @@ function fixture() {
   class Graphics {
     operations = [];
     styles = [];
+    fills = [];
     children = [];
     position = {set:(x,y)=>{this.x=x;this.y=y;}};
     addChild(child) { this.children.push(child); return child; }
     lineStyle(width,color) { this.styles.push([width,color]); return this; }
     clear() { this.operations.length=0; }
     drawCircle(x,y) { this.operations.push(['circle',x,y]); return this; }
+    drawPolygon(points) { this.operations.push(['footprint',...points]); return this; }
     moveTo(x,y) { this.operations.push(['move',x,y]); return this; }
     lineTo(x,y) { this.operations.push(['line',x,y]); return this; }
-    beginFill() { return this; }
+    beginFill(color) { this.fills.push(color); return this; }
     endFill() { return this; }
     closePath() { return this; }
     destroy() { this.destroyed = true; }
@@ -111,8 +113,8 @@ test('moving and undoing set current location from the same ordered pins used on
   assert.equal(qa.saved().length,2);
   assert.equal(qa.current().name,'Fornost');
   qa.draw();
-  assert.deepEqual(qa.rendered[0].operations.slice(0,4), [['move',20,80],['line',33,80],['move',41,80],['line',54,80]]);
-  assert.deepEqual(qa.rendered[0].styles[0],[4,0x67d57c]);
+  assert.ok(qa.rendered[0].operations.filter(([type])=>type==='footprint').length>=4);
+  assert.ok(qa.rendered[0].operations.every(([type])=>type==='footprint'));
   await qa.write({undo:true});
   assert.equal(qa.current().name,'Bree');
   qa.draw();
@@ -154,7 +156,7 @@ test('a GM login restores the flag, travelled trail and private route when Tome 
   qa.publishCore();
   const map=qa.rendered.at(-1);
   assert.ok(qa.flags.at(-1).operations.some(([op,x,y])=>op==='line'&&x===120&&y===94));
-  assert.ok(map.operations.some(([op,x,y])=>op==='move'&&x===30&&y===130));
+  assert.ok(map.operations.some(([op,x,y])=>op==='footprint'&&x>30&&x<120&&Math.abs(y-130)<10));
   assert.ok(map.operations.some(([op,x,y])=>op==='circle'&&x===220&&y===80));
   assert.ok(map.operations.some(([op,x,y])=>op==='circle'&&x===380&&y===80));
   assert.equal(qa.api.travelPlanner.freeHandles()[0].canMove,true);
@@ -177,7 +179,7 @@ test('a GM can grab the basic flag while the planner is off and the moved flag s
   fresh.readyWithPlanner();
   const latest=fresh.flags.at(-1);
   assert.ok(latest.operations.some(([op,x,y])=>op==='line'&&x===90&&y===64));
-  assert.equal(fresh.api.travelPlanner.freeHandles().length,0);
+  assert.equal(fresh.api.travelPlanner.freeHandles()[0].canMove,false);
   assert.equal(fresh.actions().some(action=>action.label.startsWith('Undo')),false);
   const undo=qa.api.travelPlanner.flagActions(handle.groupId).find(action=>action.label==='Undo flag movement');
   assert.ok(undo);
@@ -429,7 +431,7 @@ test('a parchment marker keeps legacy scene links and lets the GM select several
   assert.equal(qa.api.partyTravel.mapLinkedScene(pin),null);
 });
 
-test('arrival opens the GM scene chooser with the planner off or on and the flag menu can reopen it',async()=>{
+test('the flag menu can open linked scenes after arrival with the planner off or on',async()=>{
   for(const enabled of [false,true]){
     const qa=fixture(), start=qa.addPin('start','Road',20), stop=qa.addPin('bree','Bree',120);
     qa.scene.notes.get(stop.noteId).getFlag=(_module,key)=>key==='partyLinkedScenes'?['pony','shop']:undefined;
@@ -451,10 +453,10 @@ test('arrival opens the GM scene chooser with the planner off or on and the flag
       return null;
     });
     await qa.api.travelPlanner.moveFlag(qa.api.travelPlanner.freeHandles()[0],[{x:120,y:80}]);
-    assert.equal(opened,1);
-    const flagMenu=qa.api.travelPlanner.flagActions(enabled?'party':'basic-party');
+    assert.equal(opened,0);
+    const flagMenu=qa.api.travelPlanner.partyFlagMenu(qa.api.travelPlanner.freeHandles()[0]);
     await flagMenu.find(action=>action.label==='Open linked scenes…').run();
-    assert.equal(opened,2);
+    assert.equal(opened,1);
   }
 });
 
@@ -485,6 +487,9 @@ test('a marker event offers its planned scene and additional marker scenes in on
     return options.buttons.find(button=>button.action==='preview').callback(null,{form:{elements}});
   });
   await qa.api.travelPlanner.moveFlag(qa.api.travelPlanner.freeHandles()[0],[{x:120,y:80}]);
+  assert.equal(shown,0);
+  const menu=qa.api.travelPlanner.partyFlagMenu(qa.api.travelPlanner.freeHandles()[0]);
+  await menu.find(action=>action.label==='Resolve event…').run();
   await shownAgain;
   assert.deepEqual(calls,['inn']);
   assert.equal(qa.privatePlan().groups[0].pending.event.sceneId,'gate');
@@ -523,7 +528,7 @@ test('the player can recolor a completed leg on their own map and cannot delete 
     {id:'recent',sceneId:qa.scene.id,points:[{x:90,y:80},{x:140,y:80}]}
   ]}]});
   qa.readyWithPlanner();
-  assert.ok(qa.rendered.at(-1).styles.some(([,color])=>color===0x9b9b9b));
+  assert.ok(qa.rendered.at(-1).fills.includes(0x5b5348));
   const manage=qa.api.travelPlanner.routeRecordsAction('map');
   qa.mockRoutes({action:'delete',keys:['leg:past']});
   await assert.rejects(manage.run(),/changed/);
@@ -535,8 +540,8 @@ test('the player can recolor a completed leg on their own map and cannot delete 
   assert.equal(qa.shared().routes[0].trail[0].color,undefined);
   qa.draw();
   const drawn=qa.rendered.at(-1);
-  assert.ok(drawn.styles.some(([,color])=>color===0xe7ab50));
-  assert.ok(drawn.styles.some(([,color])=>color===0x67d57c));
+  assert.ok(drawn.fills.includes(0xe7ab50));
+  assert.ok(drawn.fills.includes(0x5b5348));
 });
 
 test('Home shows a travel status and opens the exact flag without activating the scene', async () => {

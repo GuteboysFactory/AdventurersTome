@@ -171,7 +171,7 @@ Starting in Tome 2.1.13, each player can choose dice appearance and sounds for t
 3. Click the swatch next to **Dice color** to change the dice or **Dice marking color** to change the pips or numbers. **Use material color** restores that row’s default. Click **Save** and roll a die to see your selection.
 4. **Play dice sounds** plays one recorded roll per die. Tome varies among three clips when several dice roll. You also hear a plastic clack when a die bounces off a visible token. Under **Token voices on dice hits**, choose **Every hit** (default), **Occasionally**, or **Off**. The clack still plays with voices turned off. The token artwork briefly wobbles on impact and settles in its original pose. A hit on a visible token without frame animation also shows a brief spark. Dice can bounce off the edge of a visible animated token frame. The effect briefly pulses and reacts on the side that was hit. Flames flare with sparks and smoke, frost scatters ice shards, and water splashes. A few particles from an animated frame travel with the die as it bounces away. The reaction is visible with dice sounds turned off. The token ruler shows the route with a translucent gray dashed line. Moving tokens leave footprints that fade, including when a frame effect is active. A moving animated token leaves a trail of its frame effect on the map. Fire leaves flames, embers and smoke, while Frost leaves ice crystals. The trail fades in about two seconds and is visible to players where they have vision.
 
-With **Automatic**, Tome uses Realm Guard’s **Inventory & Gear → Silhouette** to select a voice group. The sheet’s default **Male** applies when the player has yet to choose a silhouette. The GM can override or disable the reaction per token under **Appearance → Dice hit reaction**. For an NPC without a saved silhouette, the GM can assign a voice there. Tome picks a clip at random from the selected voice group. Tome includes two voice clips. The GM can choose four more audio files under **Dice Settings → World voice clips**.
+With **Automatic**, Tome uses Realm Guard’s **Inventory & Gear → Silhouette** to select a voice group. The sheet’s default **Male** applies when the player has yet to choose a silhouette. The GM can override or disable the reaction per token under **Appearance → Dice hit reaction**. For an NPC without a saved silhouette, the GM can assign a voice there. Tome picks a playable clip at random from the selected voice group and avoids repeating the last clip when alternatives are available. Tome includes two voice clips. The GM can choose four more audio files under **Dice Settings → World voice clips**.
 
 For a custom reaction, open the token’s **Appearance → Dice hit reaction**, select **Custom sound**, and browse to an audio file in Foundry. Save the token. The clip plays alongside the clack according to the player’s reaction frequency setting.
 
@@ -273,7 +273,7 @@ Right-click an empty part of the map and choose **Open character sheet** for you
 <!-- tome-manual party-flag|guide|gm|party flag party location driver move set party position gruppflagga -->
 
 1. Right-click a pin and choose **Set party position**, or choose a location pin from **Home → Current Location → Change party location…**. Both move the same party flag. **Home → Party Location** shows the place at the flag or **On the road**. Click it to open the map at the flag.
-2. Right-click the flag and choose **Who can move this flag?**. Pick a player and **Save**. Use **GM only** to take back control. As GM, choose **Party flag size…** to resize the flag for everyone in the world.
+2. Point at the flag, press **P**, and choose **Who can move this flag?**. Pick a player and **Save**. Use **GM only** to take back control. As GM, choose **Party flag size…** to resize the flag for everyone in the world.
 3. Use **Open Travel Planner…** for waypoints and events. Enable the planner and choose **Session log** if the journey belongs to a session.
 4. Right-click the map and choose **Add to map → Primary world map…**. Select the world map and give players access to the scene. **Party Location** keeps showing the flag on that map while the party visits other scenes. Choose **Automatic** to have Home follow the current flag between maps.
 5. Open **Edit marker…** to change **Place type**. **From icon** recognizes common village, town, ruin and cave icons. Select **Show a generic place name on the map** to show a label such as **Unknown ruin**. Enable **Show marker to players** when the party discovers the place. Clear the generic-name option when they learn its name. Manage permissions for an existing linked journal in the journal.
@@ -282,14 +282,15 @@ Right-click an empty part of the map and choose **Open character sheet** for you
 <!-- tome-manual routes|tutorial|gm|waypoint final destination draw route approx goal area slutmål delmål planera rutt -->
 
 1. Set a pin as **Set final destination**, then add intermediate stops with **Add waypoint**. The final destination stays in place.
-2. Choose **Draw route from flag…** from the map menu to follow paths on the image or adjust the next segment. Move the party flag to record where the party actually travelled.
+2. Choose **Draw route from flag…** from the map menu to follow paths on the image or adjust the next segment. Drag the party flag to leave footprints along the route travelled. Release the flag where the party stops.
 3. **Set final destination** on a pin shows a known goal on the map. **Set private final goal** in Travel Planner and **Hide goal from players** on the flag keep a goal private. Use **Draw approximate goal area…** on the flag to draw a circle. **Set and share exact goal** on a pin or **Share exact goal** on the flag shares the precise position.
 4. Players see their flag, travelled route and shared goal. The GM can see their planned path. Completed sections become subdued when the party moves past them.
 
 ### Marker events, split parties and travel history
 <!-- tome-manual travel-events|reference|gm|encounter split party undo travel history archive session log resa historik händelse -->
 
-- In free travel, choose **Add / edit marker event…** to attach a story event, check or scene to a marker. The GM can open or skip the decision when the party arrives.
+- Point at the flag and press **P**. Choose **Set up camp** or **Mark an event** to place a map marker at the flag. The GM has additional quick actions.
+- In free travel, choose **Add / edit marker event…** to attach a story event, check or scene to a marker. When the party arrives, the GM can open **Resolve event…** from the flag menu.
 - Use **Split party…** on the flag and assign characters and drivers. Use **Rejoin** when available.
 - Use the flag or map menu to undo a move. **Manage travel routes…** shows older legs and journeys. GMs can remove eligible unlinked records. Viewers can color older routes for themselves.
 - Use **Finish journey** when available. Read **Travel History** via Campaign Tools, the linked Session or My Chronicle according to access.
