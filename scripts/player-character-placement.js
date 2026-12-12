@@ -1,6 +1,7 @@
 globalThis.ATTestAI.assertEnabled();
 const MODULE_ID='adventurers-tome',PLACEMENT_QUERY='adventurersTome.placeAssignedCharacter',REMOVAL_QUERY='adventurersTome.removeAssignedToken';
 let menu=null,hostedButton=null,hostedOriginal=null,menuEpoch=0,rightPress=null,pending=null,flagPointer=null;
+let flagMenuTimeout;
 const hostedMapButtons=new Set();
 const hiddenMapButtons=new Map();
 const board=()=>document.getElementById('board')||globalThis.canvas?.app?.canvas;
@@ -138,7 +139,7 @@ export async function placeExistingCharacter(actorId,point,modifiers={}){
  return canvas.tokens._onDropActorData({shiftKey:Boolean(modifiers.shiftKey),altKey:Boolean(modifiers.altKey)},{...actor.toDragData(),type:'Actor',uuid:actor.uuid,x:point.x,y:point.y});
 }
 Hooks.once('init',()=>{if(globalThis.CONFIG?.queries){CONFIG.queries[PLACEMENT_QUERY]=handlePlacementQuery;CONFIG.queries[REMOVAL_QUERY]=handleRemovalQuery;}});
-export function closeMenu(){menuEpoch++;menu?.remove();menu=null;for(const button of hostedMapButtons)button.remove();hostedMapButtons.clear();for(const [button,wasHidden] of hiddenMapButtons)button.hidden=wasHidden;hiddenMapButtons.clear();if(hostedButton?.isConnected&&hostedOriginal)hostedButton.replaceWith(hostedOriginal);else hostedButton?.remove();hostedButton=null;hostedOriginal=null;}
+export function closeMenu(){menuEpoch++;clearTimeout(flagMenuTimeout);menu?.remove();menu=null;for(const button of hostedMapButtons)button.remove();hostedMapButtons.clear();for(const [button,wasHidden] of hiddenMapButtons)button.hidden=wasHidden;hiddenMapButtons.clear();if(hostedButton?.isConnected&&hostedOriginal)hostedButton.replaceWith(hostedOriginal);else hostedButton?.remove();hostedButton=null;hostedOriginal=null;}
 function gmMenu(event,point,noteId){
  const sceneId=canvas.scene.id,epoch=menuEpoch;
  const visibleMenus=()=>[...document.querySelectorAll('[role="menu"],#context-menu')].filter(el=>el.isConnected&&el.getClientRects().length&&el.getAttribute('aria-hidden')!=='true');
@@ -265,8 +266,18 @@ function openFlagMenu(event){
  }
  document.body.append(root);
  menu=root;
- root.style.left=Math.max(8,Math.min(flagPointer.clientX,window.innerWidth-root.offsetWidth-8))+'px';
- root.style.top=Math.max(8,Math.min(flagPointer.clientY,window.innerHeight-root.offsetHeight-8))+'px';
+ const {clientX,clientY}=flagPointer;
+ root.style.left=Math.max(8,Math.min(clientX+8,window.innerWidth-root.offsetWidth-8))+'px';
+ root.style.top=Math.max(8,Math.min(clientY+8,window.innerHeight-root.offsetHeight-8))+'px';
+ const startDismissal=()=>{
+  clearTimeout(flagMenuTimeout);
+  flagMenuTimeout=setTimeout(()=>{if(menu===root)closeMenu();},3000);
+ };
+ root.addEventListener('pointermove',pointer=>{
+  if(pointer.clientX!==clientX||pointer.clientY!==clientY)clearTimeout(flagMenuTimeout);
+ });
+ root.addEventListener('pointerleave',startDismissal);
+ startDismissal();
  root.firstElementChild.focus({preventScroll:true});
 }
 function openMenu(event){

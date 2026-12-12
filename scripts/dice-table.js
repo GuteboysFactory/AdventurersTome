@@ -387,7 +387,8 @@ async function promptDiceSettings() {
         </div>
       </div></fieldset>
       <fieldset><legend>${escape(translate("Audio"))}</legend>${audio.map(settingRow).join("")}</fieldset>
-      ${voiceRows ? `<fieldset><legend>${escape(translate("WorldVoices"))}</legend>${voiceRows}</fieldset>` : ""}`,
+      ${voiceRows ? `<fieldset><legend>${escape(translate("WorldVoices"))}</legend>
+      <p class="hint">${escape(translate("WorldVoiceDefaults"))}</p>${voiceRows}</fieldset>` : ""}`,
     render: (_event, dialog) => {
       renderDiceColorPickers(dialog.element);
       const preview = dialog.element.querySelector("[data-at-dice-preview]");

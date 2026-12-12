@@ -1,3 +1,9 @@
+## 2.1.30
+
+- Open the party flag menu with a tap on P. Close it after three seconds when left untouched and keep it open while the pointer is in use within the menu.
+- Include three built-in token hit reactions per voice group. World voice files can replace reactions 2 and 3.
+- See [the 2.1.30 release notes](docs/V2.1.30_STABLE_RELEASE.md).
+
 ## 2.1.29
 
 - Open the party flag menu by pointing at the flag and pressing P. Players and GMs can mark camps and events where the flag stands.

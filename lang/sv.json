@@ -11,6 +11,7 @@
   "AT.DiceTable.Appearance": "Utseende",
   "AT.DiceTable.Audio": "Ljud",
   "AT.DiceTable.WorldVoices": "Världens röstklipp",
+  "AT.DiceTable.WorldVoiceDefaults": "Tomma fält använder Tomes inbyggda reaktioner. Välj en fil för att byta ut reaktionen i den här världen.",
   "AT.DiceTable.Animate": "Visa tärningar på kartan",
   "AT.DiceTable.FadeDuration": "Uttoningstid",
   "AT.DiceTable.Sound": "Spela tärningsljud",

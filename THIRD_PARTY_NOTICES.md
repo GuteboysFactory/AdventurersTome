@@ -8,6 +8,7 @@
 - `assets/dice/roll-3.wav` is a trimmed and leveled clip from [dice by JayeWilde](https://freesound.org/people/JayeWilde/sounds/505549/), CC0.
 - `assets/dice/voice-male-1.wav` combines [Grunt by nomiqbomi](https://freesound.org/people/nomiqbomi/sounds/578788/) and [HEY VERY LOW 4 by metrostock99](https://freesound.org/people/metrostock99/sounds/345083/), CC0.
 - `assets/dice/voice-female-1.wav` is an edited version of [Ouch ! by Legnalegna55](https://freesound.org/people/Legnalegna55/sounds/547344/), CC0.
+- The `voice-male-2.wav` and `voice-male-3.wav` clips are separate edits of the two recordings used in `voice-male-1.wav`. The `voice-female-2.wav` and `voice-female-3.wav` clips are shortened and repitched variants of `voice-female-1.wav`.
 
 ## Portable Vault cryptography
 

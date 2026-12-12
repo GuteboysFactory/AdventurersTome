@@ -58,30 +58,30 @@ function play(file, gain, {offset = 0, duration, rate = 1, pan = 0, maxDelay = 1
 }
 
 export function primeVoices(group) {
-  for (const file of voiceFiles(group)) void loadBank(file);
+  for (const file of voiceSlots(group).flat()) void loadBank(file);
 }
 
 export function primeDiceReaction(file) {
   if (typeof file === "string" && file.trim()) void loadBank(file.trim());
 }
 
-function voiceFiles(group) {
+function voiceSlots(group) {
   if (group !== "male" && group !== "female") return [];
   const suffix = group === "male" ? "Male" : "Female";
-  const files = [directory + `voice-${group}-1.wav`,
-    game.settings.get(ID, `diceVoice${suffix}2`),
-    game.settings.get(ID, `diceVoice${suffix}3`)];
-  return [...new Set(files.map(file => typeof file === "string" ? file.trim() : "").filter(Boolean))];
+  return [1, 2, 3].map(index => {
+    const builtin = directory + `voice-${group}-${index}.wav`;
+    const override = index > 1 ? game.settings.get(ID, `diceVoice${suffix}${index}`)?.trim() : "";
+    return override && override !== builtin ? [override, builtin] : [builtin];
+  });
 }
 
 function playVoice(group, customSound, volume, pan, random) {
-  const files = group === "custom" && customSound ? [customSound] : voiceFiles(group);
-  if (!files.length || localContext?.state !== "running" || volume <= 0) return false;
-  for (const file of files) void loadBank(file);
-  const ready = files.filter(file => banks.get(file)?.buffer);
-  // A stale world file must not displace a clip that was successfully decoded.
+  const slots = group === "custom" && customSound ? [[customSound]] : voiceSlots(group);
+  if (!slots.length || localContext?.state !== "running" || volume <= 0) return false;
+  for (const file of slots.flat()) void loadBank(file);
+  const ready = [...new Set(slots.map(slot => slot.find(file => banks.get(file)?.buffer)).filter(Boolean))];
   const choices = ready.length > 1 ? ready.filter(file => file !== lastVoice.get(group)) : ready;
-  const file = choices[Math.floor(random() * choices.length)] ?? files[0];
+  const file = choices[Math.floor(random() * choices.length)] ?? slots[0][0];
   lastVoice.set(group, file);
   play(file, volume * .37, {pan, maxDelay: 240});
   return true;

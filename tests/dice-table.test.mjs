@@ -346,7 +346,7 @@ test("dice audio prefetches at startup and plays the first roll after trusted in
   audio.initializeDiceAudio();
   audio.primeVoices("male");
   await new Promise(setImmediate);
-  assert.equal(fetched.length, 5);
+  assert.equal(fetched.length, 7);
   assert.equal(contexts, 0);
   assert.equal(decoded, 0);
 
@@ -365,9 +365,9 @@ test("dice audio prefetches at startup and plays the first roll after trusted in
   roll({kind: "table", index: 0, power: 1}, 1);
   await new Promise(setImmediate);
   assert.equal(contexts, 1);
-  assert.equal(decoded, 5);
+  assert.equal(decoded, 7);
   assert.deepEqual(played, ["modules/adventurers-tome/assets/dice/roll-2.wav"]);
-  assert.equal(fetched.length, 5);
+  assert.equal(fetched.length, 7);
   roll({kind: "token", index: 0, power: .25, voice: "male"}, 1);
   await new Promise(setImmediate);
   assert.deepEqual(played, ["modules/adventurers-tome/assets/dice/roll-2.wav", "modules/adventurers-tome/assets/dice/token.wav"]);
@@ -385,8 +385,19 @@ test("dice audio prefetches at startup and plays the first roll after trusted in
   await new Promise(setImmediate);
   assert.deepEqual(played.slice(2).filter(file => !file.endsWith("/token.wav")), [
     "world/voice-b.wav", "world/voice-a.wav", "modules/adventurers-tome/assets/dice/voice-male-1.wav",
-    "modules/adventurers-tome/assets/dice/voice-female-1.wav"
+    "modules/adventurers-tome/assets/dice/voice-female-3.wav"
   ]);
+
+  voiceSettings.clear();
+  for (const voice of ["male", "female"]) {
+    const offset = played.length;
+    for (const random of [.01, .01, .99]) {
+      audio.contactAudio({sound: true, voiceFrequency: "every"}, () => random)(hit(voice), 1);
+    }
+    await new Promise(setImmediate);
+    const selected = played.slice(offset).filter(file => !file.endsWith("/token.wav")).sort();
+    assert.deepEqual(selected, [1, 2, 3].map(index => `modules/adventurers-tome/assets/dice/voice-${voice}-${index}.wav`));
+  }
 });
 
 test("the packaged sound banks have 30 table contacts and three token contacts", () => {
