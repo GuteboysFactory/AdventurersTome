@@ -1,6 +1,8 @@
 const ID = "adventurers-tome";
 const directory = `modules/${ID}/assets/dice/`;
 const recordings = ["roll-2.wav", "roll-3.wav", "roll-1.wav"];
+const voiceDelay = .075;
+const voiceGain = .62;
 const banks = new Map();
 const lastVoice = new Map();
 let localContext;
@@ -39,7 +41,7 @@ function loadBank(file) {
     .then(buffer => (bank.buffer = buffer)).catch(() => null);
 }
 
-function play(file, gain, {offset = 0, duration, rate = 1, pan = 0, maxDelay = 120} = {}) {
+function play(file, gain, {offset = 0, duration, rate = 1, pan = 0, maxDelay = 120, delay = 0} = {}) {
   if (localContext?.state !== "running" || gain <= 0) return;
   const requested = performance.now();
   void loadBank(file).then(buffer => {
@@ -52,8 +54,9 @@ function play(file, gain, {offset = 0, duration, rate = 1, pan = 0, maxDelay = 1
     volume.gain.value = gain;
     stereo.pan.value = pan;
     source.connect(volume).connect(stereo).connect(localContext.destination);
-    if (duration) source.start(0, offset, duration);
-    else source.start(0, offset);
+    const start = localContext.currentTime + delay;
+    if (duration) source.start(start, offset, duration);
+    else source.start(start, offset);
   }).catch(() => {});
 }
 
@@ -83,7 +86,8 @@ function playVoice(group, customSound, volume, pan, random) {
   const choices = ready.length > 1 ? ready.filter(file => file !== lastVoice.get(group)) : ready;
   const file = choices[Math.floor(random() * choices.length)] ?? slots[0][0];
   lastVoice.set(group, file);
-  play(file, volume * .37, {pan, maxDelay: 240});
+  // Let the sharp plastic transient pass before the short vocal onset.
+  play(file, volume * voiceGain, {pan, maxDelay: 240, delay: voiceDelay});
   return true;
 }
 

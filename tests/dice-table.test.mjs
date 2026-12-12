@@ -313,6 +313,7 @@ test("dice audio prefetches at startup and plays the first roll after trusted in
   const activation = {isActive: false};
   const fetched = [];
   const played = [];
+  const starts = [];
   const voiceSettings = new Map();
   let contexts = 0;
   let decoded = 0;
@@ -332,11 +333,12 @@ test("dice audio prefetches at startup and plays the first roll after trusted in
     },
     AudioContext: class {
       state = "suspended";
+      currentTime = 2;
       constructor() { contexts++; }
       async resume() { this.state = "running"; }
       async decodeAudioData(file) { decoded++; return {file, duration: 2}; }
       createBufferSource() {
-        return {...node(), playbackRate: {}, start() { played.push(this.buffer.file); }};
+        return {...node(), playbackRate: {}, start(time) { played.push(this.buffer.file); starts.push(time); }};
       }
       createGain() { return {...node(), gain: {}}; }
       createStereoPanner() { return {...node(), pan: {}}; }
@@ -387,6 +389,7 @@ test("dice audio prefetches at startup and plays the first roll after trusted in
     "world/voice-b.wav", "world/voice-a.wav", "modules/adventurers-tome/assets/dice/voice-male-1.wav",
     "modules/adventurers-tome/assets/dice/voice-female-3.wav"
   ]);
+  assert.ok(played.slice(2).every((file, index) => starts[index + 2] === (file.endsWith("/token.wav") ? 2 : 2.075)));
 
   voiceSettings.clear();
   for (const voice of ["male", "female"]) {

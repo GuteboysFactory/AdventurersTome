@@ -1,3 +1,8 @@
+## 2.1.31
+
+- Raise the volume of dice hit voices and start them 75 ms after the plastic click.
+- See [the 2.1.31 release notes](docs/V2.1.31_STABLE_RELEASE.md).
+
 ## 2.1.30
 
 - Open the party flag menu with a tap on P. Close it after three seconds when left untouched and keep it open while the pointer is in use within the menu.
