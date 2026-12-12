@@ -1,3 +1,8 @@
+## 2.1.28
+
+- Make rolling dice bounce off each other and off settled dice, taking their speed and direction into account.
+- See [the 2.1.28 release notes](docs/V2.1.28_STABLE_RELEASE.md).
+
 ## 2.1.27
 
 - Draw token routes as translucent gray dashes.

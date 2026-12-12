@@ -196,7 +196,7 @@ export function makeDiceView({dice, timing, preferences, presetFor, onSound}) {
   if (preferences.sound && preferences.voiceFrequency !== "off") {
     for (const {sound} of obstacles) primeDiceReaction(sound);
   }
-  const physics = buildTrajectories({...viewport, size, obstacles, timing,
+  const physics = buildTrajectories({...viewport, size, obstacles, timing, shapes: models.map(({shell}) => shell.dataset.shape),
     seed: `${timing.key}:${Math.round(viewport.width)}:${Math.round(viewport.height)}`});
   const sounds = physics.dice.flatMap((die, index) => die.sounds.map(sound => ({...sound, index}))).sort((a, b) => a.time - b.time);
   let soundIndex = 0;

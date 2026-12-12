@@ -254,6 +254,28 @@ test("a client-local token collision reverses a die while its shared settle time
   assert.equal(clean.dice[0].sounds.some(sound => sound.kind === "token"), false);
 });
 
+test("dice separate on contact and bounce off a die that has already settled", () => {
+  const size = 42;
+  for (const [seed, ends, contactAfterSettle] of [["1", [650, 900], false], ["4", [180, 900], true]]) {
+    const {step, dice: [first, second]} = buildTrajectories({
+      width: 810, height: 480, size, obstacles: [], timing: {start: 0, ends}, seed
+    });
+    const minimumGap = size * 1.34;
+    const firstSharedFrame = Math.ceil(second.delay / step);
+    const firstSettledFrame = Math.ceil(first.end / step);
+    const gaps = first.frames.map(({x, y}, index) => Math.hypot(x - second.frames[index].x, y - second.frames[index].y));
+    const contact = gaps.findIndex((gap, index) => index >= (contactAfterSettle ? firstSettledFrame : firstSharedFrame)
+      && gap < minimumGap + 1);
+    assert.ok(contact >= 0);
+    assert.equal(contact >= firstSettledFrame, contactAfterSettle);
+    assert.ok(gaps.slice(firstSharedFrame).every(gap => gap >= minimumGap - .05));
+    assert.ok(gaps[contact + 4] > gaps[contact]);
+    assert.ok(first.frames.slice(firstSettledFrame).every(frame => frame.x === first.frames[firstSettledFrame].x
+      && frame.y === first.frames[firstSettledFrame].y));
+    assert.deepEqual([first.end, second.end], ends);
+  }
+});
+
 test("an animated frame can deflect a die earlier and identifies the token that was hit", () => {
   const timing = createTiming(1000, 1, "roll", "scene");
   const input = {width: 810, height: 480, size: 42, timing, seed: "roll"};

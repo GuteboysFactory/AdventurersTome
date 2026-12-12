@@ -115,11 +115,54 @@ export function rollSeed(key) {
 
 export const diceStartDelay = index => Math.min(150, index * 23);
 
+function resolveDiceContact(first, second, time, width, height, wallRadius) {
+  if (time < second.delay) return false;
+  const firstMoving = time < first.end;
+  const secondMoving = time < second.end;
+  if (!firstMoving && !secondMoving) return false;
+
+  const edge = first.contactRadius + second.contactRadius;
+  const dx = second.x - first.x, dy = second.y - first.y;
+  if (dx * dx + dy * dy >= edge * edge) return false;
+  const distance = Math.hypot(dx, dy);
+  const nx = distance ? dx / distance : -1;
+  const ny = distance ? dy / distance : 0;
+  const moving = Number(firstMoving) + Number(secondMoving);
+  const separation = (edge - distance + .05) / moving;
+
+  // Resolve penetration even when the dice are already moving apart.
+  for (const [die, offset] of [[first, firstMoving ? -separation : 0], [second, secondMoving ? separation : 0]]) {
+    if (!offset) continue;
+    die.x = Math.min(width - wallRadius, Math.max(Math.min(wallRadius, die.x), die.x + nx * offset));
+    die.y = Math.min(height - wallRadius, Math.max(wallRadius, die.y + ny * offset));
+  }
+
+  const vx = (firstMoving ? first.vx : 0) - (secondMoving ? second.vx : 0);
+  const vy = (firstMoving ? first.vy : 0) - (secondMoving ? second.vy : 0);
+  const approach = vx * nx + vy * ny;
+  if (approach <= 0) return true;
+  const impulse = approach * 1.6 / moving;
+  if (firstMoving) {
+    first.vx -= impulse * nx;
+    first.vy -= impulse * ny;
+  }
+  if (secondMoving) {
+    second.vx += impulse * nx;
+    second.vy += impulse * ny;
+  }
+  const audibleDie = secondMoving ? second : first;
+  if (approach > 70 && time - audibleDie.recentContact > 70) {
+    audibleDie.recentContact = time;
+    audibleDie.sounds.push({time, kind: "table", power: Math.min(.65, approach / 900)});
+  }
+  return true;
+}
+
 // Collision numbers use screen pixels. Results and reveal times are shared separately.
-export function buildTrajectories({width, height, size, obstacles, timing, seed}) {
+export function buildTrajectories({width, height, size, obstacles, timing, seed, shapes = []}) {
   const random = rollSeed(seed);
   const radius = size * .45;
-  const step = 1000 / 90;
+  const step = 1000 / 180;
   const dice = timing.ends.map((end, index) => {
     const direction = (random() - .5) * .72;
     const velocity = Math.min(1640, Math.max(490, width * (.95 + random() * .68)));
@@ -128,7 +171,8 @@ export function buildTrajectories({width, height, size, obstacles, timing, seed}
       y: Math.max(radius, Math.min(height - radius, height * (.27 + random() * .47))),
       vx: Math.cos(direction) * velocity, vy: Math.sin(direction) * velocity,
       delay: diceStartDelay(index), end: end - timing.start,
-      spin: 0, frames: [], sounds: [], recent: -10000
+      contactRadius: size * (shapes[index] === "d100" ? .8 : .67),
+      spin: 0, frames: [], sounds: [], recent: -10000, recentContact: -10000
     };
   });
   const total = timing.ends.at(-1) - timing.start;
@@ -138,7 +182,7 @@ export function buildTrajectories({width, height, size, obstacles, timing, seed}
       if (time >= die.delay && time < die.end) {
         const remaining = die.end - time;
         const speed = Math.hypot(die.vx, die.vy);
-        const friction = remaining < 360 ? .902 : .989;
+        const friction = Math.sqrt(remaining < 360 ? .902 : .989);
         die.x += die.vx * step / 1000;
         die.y += die.vy * step / 1000;
         die.vx *= friction;
@@ -183,21 +227,17 @@ export function buildTrajectories({width, height, size, obstacles, timing, seed}
           die.sounds.push({time, kind: "table", power: Math.min(.9, .12 + speed / 1000)});
         }
       }
-      die.frames.push({x: die.x, y: die.y, spin: die.spin});
     }
-    // A moving die may deflect another, but a settled die keeps its position.
-    for (let a = 0; a < dice.length; a++) for (let b = a + 1; b < dice.length; b++) {
-      const first = dice[a], second = dice[b];
-      if (time < second.delay || time >= first.end || time >= second.end) continue;
-      const dx = second.x - first.x, dy = second.y - first.y, dist = Math.hypot(dx, dy);
-      if (dist < .1 || dist >= radius * 2) continue;
-      const nx = dx / dist, ny = dy / dist;
-      const impulse = (first.vx - second.vx) * nx + (first.vy - second.vy) * ny;
-      if (impulse <= 0) continue;
-      first.vx -= impulse * .8 * nx; first.vy -= impulse * .8 * ny;
-      second.vx += impulse * .8 * nx; second.vy += impulse * .8 * ny;
-      if (impulse > 70) second.sounds.push({time, kind: "table", power: Math.min(.65, impulse / 900)});
+
+    // A correction can bring another pair into contact. Solve again before publishing the frame.
+    for (let pass = 0; pass < 10; pass++) {
+      let contact = false;
+      for (let a = 0; a < dice.length; a++) for (let b = a + 1; b < dice.length; b++) {
+        if (resolveDiceContact(dice[a], dice[b], time, width, height, radius)) contact = true;
+      }
+      if (!contact) break;
     }
+    for (const die of dice) die.frames.push({x: die.x, y: die.y, spin: die.spin});
   }
   return {step, dice};
 }
