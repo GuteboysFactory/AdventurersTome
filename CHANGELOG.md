@@ -1,3 +1,10 @@
+## 2.1.32
+
+- Show the six token voice filenames in Dice Settings, with a preview for each clip and the file that started on the latest hit.
+- Shuffle all playable clips within each voice group before repeating.
+- In Realm Guard, use the saved silhouette for automatic voices and the sheet's Masculine default when a character or NPC has no saved silhouette.
+- See [the 2.1.32 release notes](docs/V2.1.32_STABLE_RELEASE.md).
+
 ## 2.1.31
 
 - Raise the volume of dice hit voices and start them 75 ms after the plastic click.

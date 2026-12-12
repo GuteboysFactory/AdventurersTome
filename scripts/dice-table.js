@@ -1,8 +1,8 @@
-import {D6_MARKINGS, D6_MODELS, DICE_FLAG, DICE_MATERIALS, activeTiming, createTiming, diceFromRolls, diceStartDelay, dieDesign, normalizeDice, rollSeed, visibleRoll} from "./dice-table-core.mjs";
+import {D6_MARKINGS, D6_MODELS, DICE_FLAG, DICE_MATERIALS, activeTiming, createTiming, diceFromRolls, diceStartDelay, dieDesign, normalizeDice, resolveDiceTokenVoice, rollSeed, visibleRoll} from "./dice-table-core.mjs";
 import {makeDiceView, renderDiePreview} from "./dice-table-renderer.mjs";
 import {MESH_DICE} from "./dice-table-meshes.mjs";
 import {installDicePool, registerDicePool} from "./dice-table-pool.mjs";
-import {contactAudio, initializeDiceAudio, primeVoices} from "./dice-table-audio.mjs";
+import {builtInDiceVoice, contactAudio, initializeDiceAudio, latestDiceVoicePlayback, previewDiceVoice, primeVoices} from "./dice-table-audio.mjs";
 import {DAGGERHEART_ID, daggerheartDiceKind, daggerheartDicePreset} from "./dice-table-daggerheart.mjs";
 import {GENESYS_ID, genesysDicePreset, genesysFaceLabels, readGenesysDice} from "./dice-table-genesys.mjs";
 
@@ -21,6 +21,10 @@ const MATERIAL_CHOICES = Object.fromEntries(Object.entries(DICE_MATERIALS).map((
 const VOICE_CHOICES = {every: "EveryHit", occasional: "OccasionalHit", off: "VoiceOff"};
 const VOICE_FILES = [["diceVoiceMale2", "VoiceMale2"], ["diceVoiceMale3", "VoiceMale3"],
   ["diceVoiceFemale2", "VoiceFemale2"], ["diceVoiceFemale3", "VoiceFemale3"]];
+const voiceRowsForSettings = [
+  ["", "VoiceMale1", "male", 1], ...VOICE_FILES.slice(0, 2).map(([key, label], index) => [key, label, "male", index + 2]),
+  ["", "VoiceFemale1", "female", 1], ...VOICE_FILES.slice(2).map(([key, label], index) => [key, label, "female", index + 2])
+];
 const findFlag = message => message.getFlag(ID, DICE_FLAG);
 const serverNow = () => {
   const time = game.time?.serverTime;
@@ -269,8 +273,10 @@ function renderTokenVoice(app, html) {
   label.textContent = translate("TokenVoice");
   const input = document.createElement("select");
   input.name = `flags.${ID}.diceTokenVoice`;
+  const automatic = resolveDiceTokenVoice("auto", game.system.id, app.document.actor ?? app.document.baseActor);
+  const automaticVoice = translate(automatic === "male" ? "Male" : automatic === "female" ? "Female" : "NoVoice");
   for (const [key, name] of [["auto", "AutomaticVoice"], ["male", "Male"], ["female", "Female"], ["custom", "CustomReaction"], ["none", "NoVoice"]]) {
-    input.add(new Option(translate(name), key));
+    input.add(new Option(key === "auto" ? `${translate(name)} (${automaticVoice})` : translate(name), key));
   }
   input.value = app.document.getFlag(ID, "diceTokenVoice") || "auto";
   row.append(label, input);
@@ -365,8 +371,8 @@ async function promptDiceSettings() {
         : `<input type="text" id="${id}" name="${name}" value="${escape(value)}">`;
     return `<div class="at-dice-setting-row"><label for="${id}">${escape(translate(label))}</label><div class="form-fields">${control}</div></div>`;
   };
-  const voiceRows = isGM ? VOICE_FILES.map(([key, label]) =>
-    `<div class="at-dice-setting-row"><label for="at-dice-audio-${key}">${escape(translate(label))}</label><div class="form-fields" data-dice-audio="${key}"></div></div>`).join("") : "";
+  const voiceRows = isGM ? voiceRowsForSettings.map(([, label], index) =>
+    `<div class="at-dice-setting-row"><label for="at-dice-audio-${index}">${escape(translate(label))}</label><div class="form-fields" data-dice-audio="${index}"></div></div>`).join("") : "";
   const result = await foundry.applications.api.DialogV2.input({
     window: {title: translate("Settings"), resizable: true},
     position: {width: 530},
@@ -388,6 +394,7 @@ async function promptDiceSettings() {
       </div></fieldset>
       <fieldset><legend>${escape(translate("Audio"))}</legend>${audio.map(settingRow).join("")}</fieldset>
       ${voiceRows ? `<fieldset><legend>${escape(translate("WorldVoices"))}</legend>
+      <p class="hint">${escape(translate("LastVoicePlayed"))} <output data-at-last-dice-voice aria-live="polite"></output></p>
       <p class="hint">${escape(translate("WorldVoiceDefaults"))}</p>${voiceRows}</fieldset>` : ""}`,
     render: (_event, dialog) => {
       renderDiceColorPickers(dialog.element);
@@ -409,10 +416,44 @@ async function promptDiceSettings() {
         slider.setAttribute("aria-valuetext", output.value);
       });
       for (const placeholder of dialog.element.querySelectorAll("[data-dice-audio]")) {
-        const key = placeholder.dataset.diceAudio;
-        placeholder.replaceChildren(foundry.applications.elements.HTMLFilePickerElement.create({
-          type: "audio", id: `at-dice-audio-${key}`, name: `${ID}.${key}`, value: game.settings.get(ID, key)
-        }));
+        const index = Number(placeholder.dataset.diceAudio);
+        const [key, label, group, slot] = voiceRowsForSettings[index], builtin = builtInDiceVoice(group, slot);
+        const field = key ? foundry.applications.elements.HTMLFilePickerElement.create({
+          type: "audio", id: `at-dice-audio-${index}`, name: `${ID}.${key}`, value: game.settings.get(ID, key) || builtin
+        }) : Object.assign(document.createElement("input"), {id: `at-dice-audio-${index}`, readOnly: true, value: builtin.split("/").at(-1)});
+        const selectedFile = () => key ? field.value?.trim() || builtin : builtin;
+        const preview = document.createElement("button");
+        preview.type = "button";
+        preview.className = "at-dice-voice-preview fa-solid fa-play";
+        preview.title = `${translate("PreviewVoice")} · ${translate(label)}`;
+        preview.setAttribute("aria-label", preview.title);
+        preview.onclick = async () => {
+          const file = selectedFile();
+          if (!await previewDiceVoice(file).catch(() => false)) ui.notifications.warn(`${translate("VoiceUnavailable")} ${file}`);
+        };
+        placeholder.replaceChildren(field, preview);
+        if (key) {
+          const filename = document.createElement("small");
+          filename.className = "at-dice-voice-filename";
+          const refresh = () => {
+            filename.title = selectedFile();
+            filename.textContent = filename.title.split("/").at(-1);
+          };
+          refresh();
+          field.addEventListener("change", refresh);
+          field.addEventListener("input", refresh);
+          placeholder.after(filename);
+        }
+      }
+      const last = dialog.element.querySelector("[data-at-last-dice-voice]");
+      if (last) {
+        const refresh = (result = latestDiceVoicePlayback()) => {
+          last.textContent = result?.file?.split("/").at(-1) || translate(result?.reason || "NoVoiceYet");
+          last.title = result?.file || "";
+        };
+        refresh();
+        const hook = Hooks.on("adventurersTomeDiceVoicePlayback", refresh);
+        dialog.addEventListener("close", () => Hooks.off("adventurersTomeDiceVoicePlayback", hook), {once: true});
       }
     }
   });
@@ -423,7 +464,9 @@ async function promptDiceSettings() {
   }
   const allowed = [...appearance, ...audio, ...(isGM && game.user.isGM ? VOICE_FILES : [])];
   for (const [key] of allowed) {
-    const value = result[`${ID}.${key}`];
+    let value = result[`${ID}.${key}`];
+    const voice = voiceRowsForSettings.find(([voiceKey]) => voiceKey === key);
+    if (voice && value === builtInDiceVoice(voice[2], voice[3])) value = "";
     if (value !== undefined && value !== game.settings.get(ID, key)) await game.settings.set(ID, key, value);
   }
 }

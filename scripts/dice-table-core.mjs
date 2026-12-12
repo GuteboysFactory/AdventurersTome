@@ -74,7 +74,7 @@ export function resolveDiceTokenVoice(override, systemId, actor) {
   if (systemId !== "realm-guard") return "none";
   const silhouette = actor?.getFlag?.("realm-guard", "inventorySilhouetteSex");
   if (silhouette === "male" || silhouette === "female") return silhouette;
-  return actor?.type === "character" ? "male" : "none";
+  return ["character", "npc"].includes(actor?.type) ? "male" : "none";
 }
 
 export function dieDesign(die, preferences = {}, preset = {}) {

@@ -161,7 +161,8 @@ test("automatic token voices use Realm Guard silhouettes and respect manual over
   assert.equal(resolveDiceTokenVoice(undefined, "realm-guard", character), "female");
   assert.equal(resolveDiceTokenVoice("auto", "realm-guard", {...character, type: "npc"}), "female");
   assert.equal(resolveDiceTokenVoice("auto", "realm-guard", {type: "character"}), "male");
-  assert.equal(resolveDiceTokenVoice("auto", "realm-guard", {type: "npc"}), "none");
+  assert.equal(resolveDiceTokenVoice("auto", "realm-guard", {type: "npc"}), "male");
+  assert.equal(resolveDiceTokenVoice("auto", "realm-guard", null), "none");
   assert.equal(resolveDiceTokenVoice("auto", "another-system", character), "none");
   assert.equal(resolveDiceTokenVoice("male", "realm-guard", character), "male");
   assert.equal(resolveDiceTokenVoice("none", "realm-guard", character), "none");
@@ -321,7 +322,7 @@ test("dice audio prefetches at startup and plays the first roll after trusted in
   const node = () => ({connect: target => target});
   const audioCode = readFileSync(new URL("../scripts/dice-table-audio.mjs", import.meta.url), "utf8")
     .replace(/^export /gm, "");
-  const audio = runInNewContext(`${audioCode}\n({initializeDiceAudio, primeVoices, contactAudio})`, {
+  const audio = runInNewContext(`${audioCode}\n({initializeDiceAudio, primeVoices, contactAudio, latestDiceVoicePlayback})`, {
     performance: {now: () => 0},
     navigator: {userActivation: activation},
     window: {addEventListener(name, handler) { handlers.set(name, handler); }},
@@ -392,14 +393,24 @@ test("dice audio prefetches at startup and plays the first roll after trusted in
   assert.ok(played.slice(2).every((file, index) => starts[index + 2] === (file.endsWith("/token.wav") ? 2 : 2.075)));
 
   voiceSettings.clear();
+  const everyHit = audio.contactAudio({sound: true, voiceFrequency: "every"}, () => .01);
+  // The missing override already fell back to the built-in bank on the first feminine hit.
+  everyHit(hit("female"), 1);
+  everyHit(hit("female"), 1);
+  await new Promise(setImmediate);
   for (const voice of ["male", "female"]) {
     const offset = played.length;
-    for (const random of [.01, .01, .99]) {
-      audio.contactAudio({sound: true, voiceFrequency: "every"}, () => random)(hit(voice), 1);
+    const contact = audio.contactAudio({sound: true, voiceFrequency: "every"}, () => .01);
+    for (let index = 0; index < 6; index++) {
+      contact(hit(voice), 1);
+      await new Promise(setImmediate);
+      assert.equal(audio.latestDiceVoicePlayback().file, played.at(-1));
     }
-    await new Promise(setImmediate);
-    const selected = played.slice(offset).filter(file => !file.endsWith("/token.wav")).sort();
-    assert.deepEqual(selected, [1, 2, 3].map(index => `modules/adventurers-tome/assets/dice/voice-${voice}-${index}.wav`));
+    const selected = played.slice(offset).filter(file => !file.endsWith("/token.wav"));
+    const expected = [1, 2, 3].map(index => `modules/adventurers-tome/assets/dice/voice-${voice}-${index}.wav`);
+    assert.deepEqual(selected.slice(0, 3).sort(), expected);
+    assert.deepEqual(selected.slice(3).sort(), expected);
+    assert.notEqual(selected[2], selected[3]);
   }
 });
 

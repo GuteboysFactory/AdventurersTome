@@ -30,7 +30,7 @@ function visibleObstacles({view, width, height}) {
     // Foundry may revalidate the renderer before a cached token-frame script.
     const radius = tokenFrames.tokenFrameCollisionRadius?.(token, bodyRadius) ?? bodyRadius;
     if (![x, y, radius].every(Number.isFinite) || x < -radius || y < -radius || x > width + radius || y > height + radius) return [];
-    const voice = resolveDiceTokenVoice(token.document.getFlag("adventurers-tome", "diceTokenVoice"), game.system.id, token.actor);
+    const voice = resolveDiceTokenVoice(token.document.getFlag("adventurers-tome", "diceTokenVoice"), game.system.id, token.actor ?? token.document.baseActor);
     const sound = voice === "custom" ? token.document.getFlag("adventurers-tome", "diceTokenSound") : null;
     return [{x, y, radius, voice, sound, token}];
   }).slice(0, 100);

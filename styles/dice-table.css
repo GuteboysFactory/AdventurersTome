@@ -45,6 +45,16 @@
   gap: 6px;
   align-items: center;
 }
+.at-dice-setting-row [data-dice-audio] > :first-child { flex: 1; min-width: 0; }
+.at-dice-setting-row .at-dice-voice-preview { flex: 0 0 2rem; }
+.at-dice-voice-filename {
+  grid-column: 2 / -1;
+  margin-top: -6px;
+  overflow-wrap: anywhere;
+}
+@media (max-width: 540px) {
+  .at-dice-voice-filename { grid-column: 1 / -1; }
+}
 .at-dice-settings .at-dice-setting-row select,
 .at-dice-settings .at-dice-setting-row input:not([type="checkbox"], [type="range"]),
 .at-dice-settings .form-footer button,
