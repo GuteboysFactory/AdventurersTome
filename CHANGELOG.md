@@ -1,3 +1,8 @@
+## 2.1.33
+
+- Use the six selected recordings for the built-in dice hit voices, with three distinct reactions per voice group.
+- See [the 2.1.33 release notes](docs/V2.1.33_STABLE_RELEASE.md).
+
 ## 2.1.32
 
 - Show the six token voice filenames in Dice Settings, with a preview for each clip and the file that started on the latest hit.
