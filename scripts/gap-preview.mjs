@@ -1,6 +1,6 @@
-const MAX_ARCHIVE = 64 * 1024 * 1024;
-const MAX_ENTRY = 24 * 1024 * 1024;
-const MAX_EXPANDED = 128 * 1024 * 1024;
+const MAX_ARCHIVE = 512 * 1024 * 1024;
+const MAX_ENTRY = 64 * 1024 * 1024;
+const MAX_EXPANDED = 1024 * 1024 * 1024;
 const MAX_JSON = 1024 * 1024;
 const decoder = new TextDecoder("utf-8", {fatal: true});
 const reviewedSources = new WeakMap();
@@ -10,13 +10,14 @@ function validPath(path) {
     !/[\\:?#\u0000-\u001f]/.test(path) && path.split("/").every(part => part && part !== "." && part !== "..");
 }
 
-async function inflate(raw, expected) {
+async function inflate(payload, expected, signal) {
   if (!globalThis.DecompressionStream) throw Error("This browser cannot open compressed GAP files.");
-  const reader = new Blob([raw]).stream().pipeThrough(new DecompressionStream("deflate-raw")).getReader();
+  const reader = payload.stream().pipeThrough(new DecompressionStream("deflate-raw")).getReader();
   const data = new Uint8Array(expected);
   let length = 0;
   try {
     for (;;) {
+      signal?.throwIfAborted();
       const {done, value} = await reader.read();
       if (done) break;
       if (length + value.length > expected) throw Error("GAP entry exceeds its declared size.");
@@ -28,49 +29,60 @@ async function inflate(raw, expected) {
   return data;
 }
 
-function readDirectory(bytes) {
-  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+async function readDirectory(file) {
+  const tailOffset = Math.max(0, file.size - (22 + 65535));
+  const tail = new DataView(await file.slice(tailOffset).arrayBuffer());
+  let end = tail.byteLength - 22;
+  while (end >= 0 && (tail.getUint32(end, true) !== 0x06054b50 ||
+    end + 22 + tail.getUint16(end + 20, true) !== tail.byteLength)) end--;
+  if (end < 0) throw Error("Invalid GAP ZIP directory.");
+  const count = tail.getUint16(end + 10, true);
+  const directory = tail.getUint32(end + 16, true);
+  const directorySize = tail.getUint32(end + 12, true);
+  if (!count || count > 4096 || directorySize > 8 * 1024 * 1024 ||
+      directory + directorySize !== tailOffset + end ||
+      tail.getUint16(end + 4, true) || tail.getUint16(end + 6, true) ||
+      tail.getUint16(end + 8, true) !== count) throw Error("Unsupported GAP ZIP directory.");
+
+  const central = new Uint8Array(await file.slice(directory, directory + directorySize).arrayBuffer());
+  const view = new DataView(central.buffer);
   const u16 = at => view.getUint16(at, true);
   const u32 = at => view.getUint32(at, true);
-  let end = bytes.length - 22;
-  const minEnd = Math.max(0, end - 65535);
-  while (end >= minEnd && (u32(end) !== 0x06054b50 || end + 22 + u16(end + 20) !== bytes.length)) end--;
-  if (end < minEnd) throw Error("Invalid GAP ZIP directory.");
-  const count = u16(end + 10);
-  const directory = u32(end + 16);
-  if (!count || count > 2048 || directory + u32(end + 12) !== end ||
-      u16(end + 4) || u16(end + 6) || u16(end + 8) !== count) throw Error("Unsupported GAP ZIP directory.");
-
-  const entries = new Map();
-  let total = 0;
-  let cursor = directory;
+  const entries = new Map(), paths = new Set();
+  let total = 0, cursor = 0;
   for (let index = 0; index < count; index++) {
-    if (cursor + 46 > end || u32(cursor) !== 0x02014b50) throw Error("Truncated GAP ZIP directory.");
+    if (cursor + 46 > directorySize || u32(cursor) !== 0x02014b50) throw Error("Truncated GAP ZIP directory.");
     const flags = u16(cursor + 8), method = u16(cursor + 10);
     const compressed = u32(cursor + 20), size = u32(cursor + 24);
     const nameLength = u16(cursor + 28), extra = u16(cursor + 30), comment = u16(cursor + 32);
     const offset = u32(cursor + 42), next = cursor + 46 + nameLength + extra + comment;
-    if (next > end || u16(cursor + 34) || flags & 0x2041 || ![0, 8].includes(method) ||
+    if (next > directorySize || u16(cursor + 34) || flags & 0x2041 || ![0, 8].includes(method) ||
         size > MAX_ENTRY || (total += size) > MAX_EXPANDED) throw Error("Unsupported or oversized GAP ZIP entry.");
-    const name = decoder.decode(bytes.subarray(cursor + 46, cursor + 46 + nameLength));
+    const name = decoder.decode(central.subarray(cursor + 46, cursor + 46 + nameLength));
     const folder = name.endsWith("/");
     const path = folder ? name.slice(0, -1) : name;
-    if (!validPath(path) || entries.has(path)) throw Error("Unsafe or duplicate GAP ZIP path.");
+    if (!validPath(path) || paths.has(path)) throw Error("Unsafe or duplicate GAP ZIP path.");
+    paths.add(path);
     if (!folder) {
-      if (offset + 30 > directory || u32(offset) !== 0x04034b50 ||
-          u16(offset + 6) !== flags || u16(offset + 8) !== method) throw Error("Invalid GAP ZIP entry header.");
-      const start = offset + 30 + u16(offset + 26) + u16(offset + 28);
-      if (start + compressed > directory || u16(offset + 26) !== nameLength ||
-          decoder.decode(bytes.subarray(offset + 30, offset + 30 + nameLength)) !== name ||
-          (method === 0 && compressed !== size)) throw Error("Invalid GAP ZIP entry data.");
-      entries.set(path, {size, read: () => {
-        const data = bytes.subarray(start, start + compressed);
-        return method === 0 ? data : inflate(data, size);
+      if (offset + 30 + nameLength + compressed > directory || (method === 0 && compressed !== size)) {
+        throw Error("Invalid GAP ZIP entry data.");
+      }
+      entries.set(path, {size, async read(signal) {
+        const header = new Uint8Array(await file.slice(offset, offset + 30 + nameLength).arrayBuffer());
+        const local = new DataView(header.buffer);
+        if (local.getUint32(0, true) !== 0x04034b50 || local.getUint16(6, true) !== flags ||
+            local.getUint16(8, true) !== method || local.getUint16(26, true) !== nameLength ||
+            decoder.decode(header.subarray(30)) !== name) throw Error("Invalid GAP ZIP entry header.");
+        const start = offset + 30 + nameLength + local.getUint16(28, true);
+        if (start + compressed > directory) throw Error("Invalid GAP ZIP entry data.");
+        signal?.throwIfAborted();
+        const payload = file.slice(start, start + compressed);
+        return method === 0 ? new Uint8Array(await payload.arrayBuffer()) : inflate(payload, size, signal);
       }});
     }
     cursor = next;
   }
-  if (cursor !== end) throw Error("Invalid GAP ZIP directory length.");
+  if (cursor !== directorySize) throw Error("Invalid GAP ZIP directory length.");
   return entries;
 }
 
@@ -80,8 +92,8 @@ function text(value) {
 
 export async function previewGap(file, {systemId, digest, signal} = {}) {
   if (systemId !== "genesys-vtt") throw Error("GAP preview is available in Genesys VTT worlds.");
-  if (!file || file.size < 22 || file.size > MAX_ARCHIVE) throw Error("Choose a GAP or ZIP file of up to 64 MiB.");
-  const entries = readDirectory(new Uint8Array(await file.arrayBuffer()));
+  if (!file || file.size < 22 || file.size > MAX_ARCHIVE) throw Error("Choose a GAP or ZIP file of up to 512 MiB.");
+  const entries = await readDirectory(file);
   const roots = [...entries.keys()].filter(path => /^(?:[^/]+\/)?manifest\.json$/.test(path));
   if (roots.length !== 1) throw Error("Expected one GAP manifest at the archive root or inside one top-level folder.");
   const prefix = roots[0].slice(0, -"manifest.json".length);
@@ -92,7 +104,7 @@ export async function previewGap(file, {systemId, digest, signal} = {}) {
     signal?.throwIfAborted();
     const entry = files.get(path);
     if (!entry || entry.size > limit) throw Error("Missing or oversized GAP entry: " + path);
-    const bytes = await entry.read();
+    const bytes = await entry.read(signal);
     const checksum = checksums.get(path);
     if (verify && (!checksum || checksum.bytes !== bytes.length || await digest(bytes) !== checksum.sha256)) {
       throw Error("GAP entry failed its SHA-256 check: " + path);
@@ -107,12 +119,17 @@ export async function previewGap(file, {systemId, digest, signal} = {}) {
       !validPath(manifest.entry)) throw Error("This archive is not a supported Genesys Adventure Pack v1.0.");
 
   const checksumFile = await json("checksums.json", false);
-  if (checksumFile?.algorithm !== "sha256" || !Array.isArray(checksumFile.files)) throw Error("Invalid GAP checksums.");
-  for (const row of checksumFile.files) {
-    if (!validPath(row?.path) || checksums.has(row.path) || !/^[a-f0-9]{64}$/.test(row.sha256) ||
-        !Number.isSafeInteger(row.bytes) || row.bytes !== files.get(row.path)?.size) {
-      throw Error("GAP checksum entry is invalid or references a missing file.");
+  if (checksumFile?.algorithm !== "sha256" || !checksumFile.files ||
+      typeof checksumFile.files !== "object") throw Error("Invalid GAP checksums.");
+  const checksumRows = Array.isArray(checksumFile.files) ? checksumFile.files :
+    Object.entries(checksumFile.files).map(([path, sha256]) => ({path, sha256, bytes: files.get(path)?.size}));
+  for (const row of checksumRows) {
+    if (!validPath(row?.path) || checksums.has(row.path) || !/^[a-f0-9]{64}$/.test(row.sha256)) {
+      throw Error("Invalid GAP checksum entry.");
     }
+    const entry = files.get(row.path);
+    if (!entry) throw Error("GAP package is missing " + row.path + ". Choose the complete .gap file.");
+    if (!Number.isSafeInteger(row.bytes) || row.bytes !== entry.size) throw Error("Invalid GAP entry size: " + row.path);
     checksums.set(row.path, row);
   }
 
@@ -156,7 +173,12 @@ export async function previewGap(file, {systemId, digest, signal} = {}) {
       if (!chapterForEncounter.has(id)) chapterForEncounter.set(id, chapter);
     }
   }
-  for (const id of [...encounters.keys()].sort()) orderedEncounters.add(id);
+  const chaptersById = new Map(adventure.chapters.map(chapter => [chapter.id, chapter]));
+  for (const id of [...encounters.keys()].sort()) {
+    orderedEncounters.add(id);
+    const chapter = chaptersById.get(encounters.get(id).chapterId);
+    if (chapter && !chapterForEncounter.has(id)) chapterForEncounter.set(id, chapter);
+  }
 
   const preview = {
     id: manifest.id, title: text(manifest.title), version: text(manifest.packVersion),
@@ -221,8 +243,11 @@ export async function createGapEncounterBrief(preview, encounterId, env) {
   const marker = {key, campaignTitle: preview.title, chapterId: encounter.chapterId, chapterTitle: encounter.chapterTitle, order: encounter.order};
   const existing = env.get(_id);
   if (existing) {
-    if (existing.getFlag("adventurers-tome", "gapEncounter")?.key !== key) throw Error("The encounter's destination ID is already in use.");
-    if (!existing.getFlag("adventurers-tome", "gapEncounter")?.campaignTitle) await existing.setFlag?.("adventurers-tome", "gapEncounter", marker);
+    const previous = existing.getFlag("adventurers-tome", "gapEncounter");
+    if (previous?.key !== key) throw Error("The encounter's destination ID is already in use.");
+    if (Object.entries(marker).some(([field, value]) => previous[field] !== value)) {
+      await existing.setFlag?.("adventurers-tome", "gapEncounter", {...previous, ...marker});
+    }
     return {id: existing.id, reused: true};
   }
 

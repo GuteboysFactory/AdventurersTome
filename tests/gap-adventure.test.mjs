@@ -8,13 +8,13 @@ import {materializeGapEncounter} from "../scripts/gap-materialize.mjs";
 const digest = bytes => createHash("sha256").update(bytes).digest("hex");
 const options = {systemId: "genesys-vtt", digest};
 const encounter = {
-  id: "example.encounter.raid", name: "Initial Assault", sceneId: "example.scene",
+  id: "example.encounter.raid", name: "Initial Assault", sceneId: "example.scene", chapterId: "example.chapter",
   participants: [{actorId: "example.actor.goblin", quantity: 3, grouping: "single-minion-group"}],
   gmGuidance: ["<script>GM secret</script>"], sourceRefs: [{source: "Guide", pdfPage: 18}]
 };
 const bytes = value => Buffer.from(JSON.stringify(value));
 
-function fixture({prefix = "", changed = false, withMap = false} = {}) {
+function fixture({prefix = "", changed = false, withMap = false, pathChecksums = false, padding = 0} = {}) {
   const files = {
     "adventure.json": bytes({id: "example", chapters: [{id: "example.chapter", title: "Chapter one"}]}),
     "actors/goblin.json": bytes({
@@ -29,9 +29,9 @@ function fixture({prefix = "", changed = false, withMap = false} = {}) {
     "encounters/raid.json": bytes(encounter)
   };
   if (withMap) files["assets/maps/festival.png"] = Buffer.from("map bytes");
-  files["checksums.json"] = bytes({algorithm: "sha256", files: Object.entries(files).map(([path, data]) => ({
-    path, bytes: data.length, sha256: digest(data)
-  }))});
+  const checksums = Object.entries(files).map(([path, data]) => ({path, bytes: data.length, sha256: digest(data)}));
+  files["checksums.json"] = bytes({algorithm: "sha256", files: pathChecksums ?
+    Object.fromEntries(checksums.map(({path, sha256}) => [path, sha256])) : checksums});
   files["manifest.json"] = bytes({format: "genesys-adventure-pack", formatVersion: "1.0", id: "example",
     title: "Example", system: {id: "genesys"}, entry: "adventure.json"});
   if (changed) files["encounters/raid.json"][10] ^= 1;
@@ -63,13 +63,15 @@ function fixture({prefix = "", changed = false, withMap = false} = {}) {
   end.writeUInt16LE(directory.length / 2, 8);
   end.writeUInt16LE(directory.length / 2, 10);
   end.writeUInt32LE(directorySize, 12);
-  end.writeUInt32LE(offset, 16);
-  return new File([...local, ...directory, end], "example.gap");
+  end.writeUInt32LE(offset + padding, 16);
+  return new File([...local, new Uint8Array(padding), ...directory, end], "example.gap");
 }
 
 test("GAP preview resolves encounter links in root and wrapped ZIPs and preserves group size", async () => {
   const bare = await previewGap(fixture(), options);
   assert.deepEqual(await previewGap(fixture({prefix: "source/"}), options), bare);
+  assert.equal(bare.encounters[0].chapterId, "example.chapter");
+  assert.equal(bare.encounters[0].chapterTitle, "Chapter one");
   assert.equal(bare.encounters[0].scene, "Festival Square");
   assert.equal(bare.encounters[0].needsCalibration, true);
   assert.deepEqual(bare.encounters[0].participants[0], {
@@ -186,6 +188,29 @@ test("whole-adventure import keeps chapter metadata and reuses encounter briefs"
   const marker = [...docs.values()].find(doc => doc.getFlag("adventurers-tome", "gapAdventure"));
   assert.equal(marker.getFlag("adventurers-tome", "gapAdventure").chapters[1].included, false);
   assert.deepEqual(marker.ownership, {default: 0});
+  const brief = docs.get(first.firstId);
+  const oldMarker = brief.getFlag("adventurers-tome", "gapEncounter");
+  await brief.setFlag("adventurers-tome", "gapEncounter", {...oldMarker, chapterId: "", chapterTitle: ""});
+  const pages = brief.pages;
   assert.deepEqual(await importGapAdventure(plan, env), {created: 0, reused: 1, firstId: first.firstId});
+  assert.deepEqual(brief.getFlag("adventurers-tome", "gapEncounter"), oldMarker);
+  assert.equal(brief.pages, pages);
   assert.equal(docs.size, 2);
+});
+
+test("large archives and path-keyed checksums are read in slices", async () => {
+  const blob = fixture({pathChecksums: true, padding: 70 * 1024 * 1024});
+  const lengths = [];
+  const file = {
+    size: blob.size,
+    slice(start, end = blob.size) {
+      lengths.push(end - start);
+      return blob.slice(start, end);
+    },
+    arrayBuffer() { assert.fail("GAP preview must not read the entire archive."); }
+  };
+  const result = await previewGap(file, options);
+  assert.equal(result.encounters[0].name, "Initial Assault");
+  assert.ok(Math.max(...lengths) < 70 * 1024);
+  await assert.rejects(previewGap(fixture({pathChecksums: true, changed: true}), options), /SHA-256/);
 });
