@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import {createHash} from "node:crypto";
 import test from "node:test";
 import {deflateRawSync} from "node:zlib";
-import {createGapEncounterBrief, previewGap} from "../scripts/gap-preview.mjs";
+import {createGapEncounterBrief, importGapAdventure, previewGap} from "../scripts/gap-preview.mjs";
 import {materializeGapEncounter} from "../scripts/gap-materialize.mjs";
 
 const digest = bytes => createHash("sha256").update(bytes).digest("hex");
@@ -165,4 +165,27 @@ test("full GAP import stages a private map, one three-member Actor, and links on
   assert.equal(uploads, 1);
   canWrite = false;
   await assert.rejects(materializeGapEncounter(plan, encounter.id, {}, env), /Only a GM/);
+});
+
+test("whole-adventure import keeps chapter metadata and reuses encounter briefs", async () => {
+  const plan = await previewGap(fixture(), options);
+  plan.chapters.push({id: "example.future", title: "Future chapter", status: "planned", included: false});
+  const docs = new Map();
+  const env = {
+    digest, canWrite: () => true, get: id => docs.get(id),
+    async create(data) {
+      const row = {...data, id: data._id, getFlag: (scope, key) => data.flags[scope][key],
+        async setFlag(scope, key, value) { data.flags[scope][key] = value; }};
+      docs.set(row.id, row);
+      return row;
+    }
+  };
+  const first = await importGapAdventure(plan, env);
+  assert.equal(first.created, 1);
+  assert.equal(docs.size, 2);
+  const marker = [...docs.values()].find(doc => doc.getFlag("adventurers-tome", "gapAdventure"));
+  assert.equal(marker.getFlag("adventurers-tome", "gapAdventure").chapters[1].included, false);
+  assert.deepEqual(marker.ownership, {default: 0});
+  assert.deepEqual(await importGapAdventure(plan, env), {created: 0, reused: 1, firstId: first.firstId});
+  assert.equal(docs.size, 2);
 });

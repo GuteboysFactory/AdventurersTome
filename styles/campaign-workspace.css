@@ -186,3 +186,34 @@
 #adventurers-tome-app .at-session-briefing summary { cursor: pointer; padding: 8px 0; }
 #adventurers-tome-app .at-briefing-links { display: flex; flex-wrap: wrap; gap: 8px; }
 #adventurers-tome-app .at-briefing-scope { opacity: .8; font-size: .9em; }
+
+
+#adventurers-tome-app .at-adventures {
+  display: grid;
+  grid-template-columns: minmax(210px, 320px) minmax(0, 1fr);
+  gap: 16px;
+  align-items: start;
+}
+.at-adventures-library, .at-adventure-reader { padding: clamp(14px, 2vw, 25px); }
+.at-adventures-library { max-height: min(66vh, 680px); overflow: auto; }
+.at-layout-tiny .at-adventures-library, .at-layout-narrow .at-adventures-library { max-height: min(36vh, 340px); }
+.at-adventure-group { padding-top: 16px; }
+.at-adventure-group h2 { margin: 0 0 8px; overflow-wrap: anywhere; }
+.at-adventure-chapter { margin-block: 8px; border-top: 1px solid var(--at-workspace-line); padding-top: 8px; }
+.at-adventure-chapter summary { cursor: pointer; margin-bottom: 5px; }
+.at-adventure-chapter summary small { color: #b7a88b; margin-left: .35rem; }
+.at-adventure-chapter h3 { font-size: .88rem; margin: .55rem 0 .25rem; }
+.at-shell .at-adventure-entry {
+  display: block; width: 100%; text-align: left; padding: 7px 10px; white-space: normal;
+  height: auto; margin: 3px 0; border: 1px solid transparent; background: rgba(0, 0, 0, .15);
+}
+.at-shell .at-adventure-entry[aria-current="true"] { border-color: var(--at-gold-dim); color: var(--at-gold-bright); }
+.at-shell .at-adventure-side-track { padding-inline-start: 16px; }
+.at-adventure-reader header h2 { margin-block: 6px 12px; }
+.at-adventure-actor-links { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 8px; }
+.at-adventure-block { border-top: 1px solid var(--at-workspace-line); margin-top: 12px; padding-top: 9px; }
+.at-adventure-block h3 { margin: 0 0 4px; }
+.at-adventure-block p { margin: 0 0 6px; }
+.at-layout-tiny .at-adventures, .at-layout-narrow .at-adventures {
+  grid-template-columns: minmax(0, 1fr) !important;
+}

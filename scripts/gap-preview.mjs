@@ -144,25 +144,31 @@ export async function previewGap(file, {systemId, digest, signal} = {}) {
   }
 
   const orderedEncounters = new Set();
+  const chapterForEncounter = new Map();
   for (const chapter of adventure.chapters) {
     const ids = chapters.get(chapter.id)?.encounterIds;
     for (const id of Array.isArray(ids) ? ids : []) {
-      if (encounters.has(id)) orderedEncounters.add(id);
-      else warnings.push(text(chapter.title) + ": linked encounter is missing.");
+      if (!encounters.has(id)) {
+        warnings.push(text(chapter.title) + ": linked encounter is missing.");
+        continue;
+      }
+      orderedEncounters.add(id);
+      if (!chapterForEncounter.has(id)) chapterForEncounter.set(id, chapter);
     }
   }
   for (const id of [...encounters.keys()].sort()) orderedEncounters.add(id);
 
   const preview = {
     id: manifest.id, title: text(manifest.title), version: text(manifest.packVersion),
-    chapters: adventure.chapters.map(row => ({title: text(row.title), status: text(row.status), included: chapters.has(row.id)})),
+    chapters: adventure.chapters.map(row => ({id: text(row.id), title: text(row.title), status: text(row.status), included: chapters.has(row.id)})),
     warnings,
-    encounters: [...orderedEncounters].map(id => {
+    encounters: [...orderedEncounters].map((id, order) => {
       const encounter = encounters.get(id);
+      const chapter = chapterForEncounter.get(id);
       const scene = scenes.get(encounter.sceneId);
       if (encounter.sceneId && !scene) warnings.push(encounter.name + ": linked scene is missing.");
       return {
-        id: encounter.id, name: encounter.name, status: text(encounter.status),
+        id: encounter.id, name: encounter.name, order, chapterId: text(chapter?.id), chapterTitle: text(chapter?.title), status: text(encounter.status),
         scene: scene?.name, map: scene?.asset, needsCalibration: scene?.grid?.calibration === "required",
         participants: (Array.isArray(encounter.participants) ? encounter.participants : []).map(row => {
           const actor = actors.get(row.actorId);
@@ -212,9 +218,11 @@ export async function createGapEncounterBrief(preview, encounterId, env) {
   const key = JSON.stringify([preview.id, encounter.id]);
   const _id = (await env.digest(new TextEncoder().encode(key))).slice(0, 16);
   if (!env.canWrite()) throw Error("GM access changed.");
+  const marker = {key, campaignTitle: preview.title, chapterId: encounter.chapterId, chapterTitle: encounter.chapterTitle, order: encounter.order};
   const existing = env.get(_id);
   if (existing) {
     if (existing.getFlag("adventurers-tome", "gapEncounter")?.key !== key) throw Error("The encounter's destination ID is already in use.");
+    if (!existing.getFlag("adventurers-tome", "gapEncounter")?.campaignTitle) await existing.setFlag?.("adventurers-tome", "gapEncounter", marker);
     return {id: existing.id, reused: true};
   }
 
@@ -234,7 +242,7 @@ export async function createGapEncounterBrief(preview, encounterId, env) {
   ].join("");
   const data = {
     _id, name: encounter.name, ownership: {default: 0},
-    flags: {"adventurers-tome": {gapEncounter: {key}, access: {visibility: "gm", discovered: false}}},
+    flags: {"adventurers-tome": {gapEncounter: marker, access: {visibility: "gm", discovered: false}}},
     pages: [{name: "GM encounter brief", type: "text", text: {content, format: 1}}]
   };
   try {
@@ -245,4 +253,31 @@ export async function createGapEncounterBrief(preview, encounterId, env) {
     if (journal?.getFlag("adventurers-tome", "gapEncounter")?.key === key) return {id: journal.id, reused: true};
     throw error;
   }
+}
+
+export async function importGapAdventure(preview, env) {
+  if (!env.canWrite()) throw Error("Only a GM in Genesys VTT can import an adventure.");
+  if (!preview?.id || !Array.isArray(preview.chapters) || !Array.isArray(preview.encounters)) {
+    throw Error("Preview the adventure before importing.");
+  }
+  const _id = (await env.digest(new TextEncoder().encode(JSON.stringify(["gap-adventure", preview.id])))).slice(0, 16);
+  if (!env.canWrite()) throw Error("GM access changed.");
+  const marker = {id: preview.id, title: preview.title, chapters: preview.chapters};
+  const existing = env.get(_id);
+  if (existing) {
+    if (existing.getFlag("adventurers-tome", "gapAdventure")?.id !== preview.id) throw Error("The adventure's destination ID is already in use.");
+    await existing.setFlag("adventurers-tome", "gapAdventure", marker);
+  } else {
+    await env.create({_id, name: preview.title, ownership: {default: 0},
+      flags: {"adventurers-tome": {gapAdventure: marker, access: {visibility: "gm", discovered: false}}}});
+  }
+  let created = 0, reused = 0, firstId;
+  for (const encounter of preview.encounters) {
+    const result = await createGapEncounterBrief(preview, encounter.id, env);
+    firstId ??= result.id;
+    if (result.reused) reused++;
+    else created++;
+    env.progress?.(created + reused, preview.encounters.length);
+  }
+  return {created, reused, firstId};
 }

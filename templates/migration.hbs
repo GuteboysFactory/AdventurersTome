@@ -14,14 +14,18 @@
   {{/if}}{{/if}}{{/if}}
   <section data-migration-panel="import" {{#unless isImport}}hidden{{/unless}}><h2>Import</h2><p>Import into <strong>{{targetWorld}}</strong>. Campaign ZIPs create GM-only copies. Text and Tome packages offer reviewed Create, Update or Skip choices.</p>
     {{#if canUseGap}}
-    <details {{#if gapPreview}}open{{/if}} data-gap-import>
+    <details {{#if focusGap}}open{{/if}} data-gap-import>
       <summary>Import Adventure (GAP)</summary>
       <p>Preview a Genesys Adventure Pack and import a selected encounter as a scene, roll sheets and a private GM brief.</p>
       <label>GAP or source ZIP <input type="file" name="gapPackage" accept=".gap,.zip" {{#if busy}}disabled{{/if}}></label>
       <button type="button" class="at-migration-primary" data-action="previewGap" {{#if busy}}disabled{{/if}}>Preview Adventure</button>
       {{#if gapPreview}}
       <h3>{{gapPreview.title}} · {{gapPreview.version}}</h3>
-      <p>{{gapPreview.encounters.length}} encounters. Briefs include map references and participants for GM review.</p>
+      <p>{{gapPreview.encounters.length}} encounters. Import the whole adventure to organize them by chapter in Tome. Review maps and roll sheets separately.</p>
+      <button type="button" class="at-migration-primary" data-action="importGapAdventure" {{#if busy}}disabled{{/if}}>Import Adventure</button>
+      {{#if gapAdventure}}<p role="status">{{gapAdventure.created}} encounters added · {{gapAdventure.reused}} reused.
+        <button type="button" data-action="openGapBrief" {{#if busy}}disabled{{/if}}>Open in Tome</button>
+      </p>{{/if}}
       <ul>{{#each gapPreview.chapters}}<li>{{title}} · {{status}}{{#unless included}} (chapter data absent){{/unless}}</li>{{/each}}</ul>
       {{#each gapPreview.warnings}}<p class="at-migration-notice">{{this}}</p>{{/each}}
       {{#each gapPreview.encounters}}
@@ -54,7 +58,7 @@
       {{#each gapEncounter.warnings}}<p class="at-migration-notice">{{this}}</p>{{/each}}
       {{/if}}
       {{#if gapBrief}}<p role="status">{{#if gapBrief.reused}}Existing GM brief found.{{else}}GM brief created.{{/if}}
-        <button type="button" data-action="openGapBrief" {{#if busy}}disabled{{/if}}>Open GM brief</button>
+        <button type="button" data-action="openGapBrief" {{#if busy}}disabled{{/if}}>Open in Tome</button>
       </p>{{/if}}
     </details>
     {{/if}}

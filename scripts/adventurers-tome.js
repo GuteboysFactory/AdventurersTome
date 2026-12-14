@@ -5167,7 +5167,7 @@ function tomeViewNeeds(tab) {
     search:['sessions','quests','world','rules','group','search'],
     campaignToolsOverview:['sessions','quests','world','group','analysis','memory','notebook','reveal'],
     campaignToolsMemory:['memory'], campaignToolsAnalysis:['memory','analysis','relationships'],
-    campaignToolsIndex:[], campaignToolsVault:[], campaignToolsPeople:[], campaignToolsAssistant:['notebook','reveal'], campaignToolsSignals:[],
+    campaignToolsAdventures:[], campaignToolsIndex:[], campaignToolsVault:[], campaignToolsPeople:[], campaignToolsAssistant:['notebook','reveal'], campaignToolsSignals:[],
     gmDashboard:['sessions','quests','world','group','dashboard'],
     quickCapture:['notebook','capture'], revealQueue:['reveal'],
     postSession:['sessions','quests','post'], settings:['sessions','quests','world','rules','group','settings','notebook'],
@@ -5211,6 +5211,9 @@ class AdventurersTomeApp extends HandlebarsApplicationMixin(ApplicationV2) {
       openActor: this._onOpenActor,
       openProfile: this._onOpenProfile,
       openGenesysRelationship: this._onOpenGenesysRelationship,
+      selectAdventureEncounter: this._onSelectAdventureEncounter,
+      createAdventureSideTrack: this._onCreateAdventureSideTrack,
+      openAdventureDocument: this._onOpenAdventureDocument,
       editProfile: this._onEditProfile,
       cancelProfileEdit: this._onCancelProfileEdit,
       saveProfile: this._onSaveProfile,
@@ -6163,8 +6166,12 @@ class AdventurersTomeApp extends HandlebarsApplicationMixin(ApplicationV2) {
       isSearch: this.activeTab === "search",
       isMyChronicle: this.activeTab === "myChronicle" && !game.user.isGM,
       isPlayerSignals: this.activeTab === "campaignToolsSignals" && game.user.isGM,
-      isCampaignToolsNavActive: game.user.isGM && ["campaignToolsOverview", "campaignToolsMemory", "campaignToolsAnalysis", "campaignToolsIndex", "campaignToolsVault", "campaignToolsPeople", "campaignToolsAssistant", "campaignToolsSignals", "gmDashboard", "quickCapture", "revealQueue", "postSession"].includes(this.activeTab),
-      isCampaignToolsPage: game.user.isGM && ["campaignToolsOverview", "campaignToolsMemory", "campaignToolsAnalysis", "campaignToolsIndex", "campaignToolsVault", "campaignToolsPeople", "campaignToolsAssistant"].includes(this.activeTab),
+      canUseAdventures: game.user.isGM && game.system.id === "genesys-vtt",
+      isCampaignToolsAdventures: game.user.isGM && game.system.id === "genesys-vtt" && this.activeTab === "campaignToolsAdventures",
+      adventureWorkspace: game.user.isGM && game.system.id === "genesys-vtt" && this.activeTab === "campaignToolsAdventures"
+        ? (await import("./gap-workspace.mjs")).readAdventureWorkspace(game, this.activeAdventureEncounterId) : null,
+      isCampaignToolsNavActive: game.user.isGM && (this.activeTab === "campaignToolsAdventures" && game.system.id === "genesys-vtt" || ["campaignToolsOverview", "campaignToolsMemory", "campaignToolsAnalysis", "campaignToolsIndex", "campaignToolsVault", "campaignToolsPeople", "campaignToolsAssistant", "campaignToolsSignals", "gmDashboard", "quickCapture", "revealQueue", "postSession"].includes(this.activeTab)),
+      isCampaignToolsPage: game.user.isGM && (this.activeTab === "campaignToolsAdventures" && game.system.id === "genesys-vtt" || ["campaignToolsOverview", "campaignToolsMemory", "campaignToolsAnalysis", "campaignToolsIndex", "campaignToolsVault", "campaignToolsPeople", "campaignToolsAssistant"].includes(this.activeTab)),
       isCampaignToolsOverview: game.user.isGM && this.activeTab === "campaignToolsOverview",
       isCampaignToolsMemory: game.user.isGM && this.activeTab === "campaignToolsMemory",
       isCampaignToolsIndex: game.user.isGM && this.activeTab === "campaignToolsIndex",
@@ -7145,6 +7152,7 @@ class AdventurersTomeApp extends HandlebarsApplicationMixin(ApplicationV2) {
 
   static async _onNavigate(_event, target) {
     const nextTab = target.dataset.tab || "home";
+    if (nextTab === "campaignToolsAdventures" && (!game.user.isGM || game.system.id !== "genesys-vtt")) return;
     if (nextTab !== this.activeTab) this._pushNavigationState();
     this.activeTab = nextTab;
     if (nextTab === 'sessions') this._sessionReaderOpen=false;
@@ -7153,6 +7161,48 @@ class AdventurersTomeApp extends HandlebarsApplicationMixin(ApplicationV2) {
     if (this.activeTab !== "questDetail") this.activeQuestId = null;
     if (this.activeTab !== "ruleDetail") this.activeRuleId = null;
     await this.render({ parts: ["main"] });
+  }
+
+  static async _onSelectAdventureEncounter(_event, target) {
+    if (!game.user.isGM || game.system.id !== "genesys-vtt") return;
+    this.activeAdventureEncounterId = target.dataset.journalId;
+    await this.render({parts: ["main"]});
+  }
+
+  static async _onCreateAdventureSideTrack(_event, target) {
+    if (!game.user.isGM || game.system.id !== "genesys-vtt" || this.activeTab !== "campaignToolsAdventures") return;
+    const {readAdventureWorkspace} = await import("./gap-workspace.mjs");
+    const {adventureId, chapterId} = target.dataset;
+    const adventure = readAdventureWorkspace(game)?.adventures.find(row => row.id === adventureId);
+    const chapter = adventure?.chapters.find(row => row.id === chapterId);
+    if (!chapter) return;
+    const form = await foundry.applications.api.DialogV2.input({
+      window: {title: "Add side track"},
+      rejectClose: false,
+      content: '<label>Title <input name="name" maxlength="160" required></label><label>GM notes <textarea name="notes" rows="5"></textarea></label>'
+    });
+    const name = String(form?.name ?? "").trim();
+    if (!name || !game.user.isGM || game.system.id !== "genesys-vtt") return;
+    const marker = {
+      key: JSON.stringify([adventure.id, "side-" + foundry.utils.randomID()]),
+      campaignTitle: adventure.title, chapterId, chapterTitle: chapter.title, sideTrack: true
+    };
+    const escape = foundry.utils.escapeHTML;
+    const notes = String(form.notes ?? "").trim().split(/\n+/).filter(Boolean).map(note => "<p>" + escape(note) + "</p>").join("");
+    const brief = await getDocumentClass("JournalEntry").create({
+      name, ownership: {default: 0},
+      flags: {[MODULE_ID]: {gapEncounter: marker, access: {visibility: "gm", discovered: false}}},
+      pages: [{name: "GM encounter brief", type: "text", text: {format: 1, content: "<p>" + escape(adventure.title) + "</p><h2>GM notes</h2>" + notes}}]
+    });
+    this.activeAdventureEncounterId = brief.id;
+    await this.render({parts: ["main"]});
+  }
+
+  static async _onOpenAdventureDocument(_event, target) {
+    if (this.activeTab !== "campaignToolsAdventures" || !game.user.isGM || game.system.id !== "genesys-vtt") return;
+    const {openAdventureDocument} = await import("./gap-workspace.mjs");
+    const {journalId, documentType, documentId} = target.dataset;
+    return openAdventureDocument(game, journalId, documentType, documentId);
   }
 
   static async _onGoBack() {
@@ -7818,7 +7868,7 @@ class AdventurersTomeApp extends HandlebarsApplicationMixin(ApplicationV2) {
       if (typeof transfer?.open !== "function") throw new Error("The transfer tool is unavailable. Reload Foundry and try again.");
       const menu = target?.closest?.("details.at-tools-menu");
       if (menu) menu.open = false;
-      return await transfer.open({ tab: target?.dataset?.transferTab || "import", kind: target?.dataset?.transferKind });
+      return await transfer.open({ tab: target?.dataset?.transferTab || "import", kind: target?.dataset?.transferKind, adventure: target?.dataset?.transferAdventure === "true" });
     } catch (error) {
       console.error("Adventurer's Tome | Import & Export failed to open", error);
       ui.notifications.error("Adventurer's Tome: Could not open Import & Export. " + error.message);
@@ -9322,6 +9372,15 @@ Hooks.once("ready", async () => {
       write:(document,facts)=>setPrivateOverlay(document,{facts})
     }),
     open: () => getApp().render(true),
+    openAdventure: async encounterId => {
+      if (!game.user.isGM || game.system.id !== "genesys-vtt") return false;
+      const app = getApp();
+      if (app.activeTab !== "campaignToolsAdventures") app._pushNavigationState();
+      app.activeAdventureEncounterId = encounterId;
+      app.activeTab = "campaignToolsAdventures";
+      await app.render({force: true, parts: ["main"]});
+      return true;
+    },
     app: () => getApp(),
     getGroup: () => getGroupActors(),
     getActorProfile: (actorOrId) => { const actor = typeof actorOrId === "string" ? game.actors.get(actorOrId) : actorOrId; return actor && canViewInTome(actor) ? getActorProfile(actor) : null; },

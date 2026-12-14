@@ -95,6 +95,7 @@
       <button type="button" data-action="navigate" data-tab="campaignToolsIndex"><i class="fa-solid fa-database"></i><span>Index</span></button>
       <button type="button" class="active" aria-current="page" data-action="navigate" data-tab="campaignToolsSignals"><i class="fa-solid fa-comment"></i><span>Player Signals</span></button>
       <button type="button" class="{{#if isCampaignToolsPeople}}active{{/if}}" data-action="navigate" data-tab="campaignToolsPeople"><i class="fa-solid fa-users"></i><span>NPCs, Contacts &amp; Items</span></button>
+      {{#if canUseAdventures}}<button type="button" class="{{#if isCampaignToolsAdventures}}active{{/if}}" data-action="navigate" data-tab="campaignToolsAdventures"><i class="fa-solid fa-book-open" aria-hidden="true"></i><span>Adventures</span></button>{{/if}}
       <button type="button" class="{{#if isCampaignToolsVault}}active{{/if}}" data-action="navigate" data-tab="campaignToolsVault"><i class="fa-solid fa-lock"></i><span>Private Vault</span></button>
       <button type="button" data-action="navigate" data-tab="campaignToolsAssistant"><i class="fa-solid fa-wand-magic-sparkles"></i><span>Assistant</span></button>
     </nav>
@@ -923,7 +924,7 @@
     <section class="at-page-heading at-campaign-tools-heading">
       <div>
         <span class="at-kicker">GM workspace</span>
-        <h1>{{#if isCampaignToolsOverview}}Campaign overview{{/if}}{{#if isCampaignToolsMemory}}Campaign memory{{/if}}{{#if isCampaignToolsAnalysis}}Campaign analysis{{/if}}{{#if isCampaignToolsIndex}}Campaign index{{/if}}{{#if isCampaignToolsPeople}}NPCs, Contacts &amp; Items{{/if}}{{#if isCampaignToolsVault}}Private Vault{{/if}}{{#if isCampaignToolsAssistant}}Session assistant{{/if}}</h1>
+        <h1>{{#if isCampaignToolsAdventures}}Adventures{{/if}}{{#if isCampaignToolsOverview}}Campaign overview{{/if}}{{#if isCampaignToolsMemory}}Campaign memory{{/if}}{{#if isCampaignToolsAnalysis}}Campaign analysis{{/if}}{{#if isCampaignToolsIndex}}Campaign index{{/if}}{{#if isCampaignToolsPeople}}NPCs, Contacts &amp; Items{{/if}}{{#if isCampaignToolsVault}}Private Vault{{/if}}{{#if isCampaignToolsAssistant}}Session assistant{{/if}}</h1>
         <p>{{#if isCampaignToolsOverview}}Your next decisions, private notes and campaign tools — together at a glance.{{/if}}{{#if isCampaignToolsMemory}}Find the people, places and clues mentioned across your sessions and quests.{{/if}}{{#if isCampaignToolsAnalysis}}Review uncertain identities and relationships with the source close at hand.{{/if}}{{#if isCampaignToolsIndex}}See what Tome has analysed and manage the sources behind campaign matching.{{/if}}{{#if isCampaignToolsVault}}Your private notes, secrets and preparation — organised around the people and places that matter.{{/if}}{{#if isCampaignToolsAssistant}}Prepare the next session, capture ideas and keep your private notes together.{{/if}}</p>
       </div>
       {{#if isCampaignToolsOverview}}<div class="at-ov-session"><span><i class="fa-solid fa-book-open"></i> Next session</span><strong>{{settings.gmNotebook.nextSession}}</strong><small><i class="fa-solid fa-lock"></i> Private GM workspace</small></div>{{else}}<span class="at-workspace-private"><i class="fa-solid fa-lock"></i> Private GM workspace</span>{{/if}}
@@ -938,10 +939,58 @@
       <button type="button" class="{{#if isCampaignToolsIndex}}active{{/if}}" data-action="navigate" data-tab="campaignToolsIndex"><i class="fa-solid fa-database"></i><span>Index</span></button>
       <button type="button" data-action="navigate" data-tab="campaignToolsSignals"><i class="fa-solid fa-comment"></i><span>Player Signals</span></button>
       <button type="button" class="{{#if isCampaignToolsPeople}}active{{/if}}" data-action="navigate" data-tab="campaignToolsPeople"><i class="fa-solid fa-users"></i><span>NPCs, Contacts &amp; Items</span></button>
+      {{#if canUseAdventures}}<button type="button" class="{{#if isCampaignToolsAdventures}}active{{/if}}" data-action="navigate" data-tab="campaignToolsAdventures"><i class="fa-solid fa-book-open" aria-hidden="true"></i><span>Adventures</span></button>{{/if}}
       <button type="button" class="{{#if isCampaignToolsVault}}active{{/if}}" data-action="navigate" data-tab="campaignToolsVault"><i class="fa-solid fa-lock"></i><span>Private Vault</span></button>
       <button type="button" class="{{#if isCampaignToolsAssistantNavActive}}active{{/if}}" data-action="navigate" data-tab="campaignToolsAssistant"><i class="fa-solid fa-wand-magic-sparkles"></i><span>Assistant</span></button>
     </nav>
 
+    {{#if isCampaignToolsAdventures}}
+    <section class="at-adventures" aria-label="Imported adventures">
+      <aside class="at-adventures-library at-profile-panel">
+        <button type="button" class="at-primary" data-action="openMigration" data-transfer-adventure="true"><i class="fa-solid fa-file-import" aria-hidden="true"></i> Import Adventure</button>
+        {{#each adventureWorkspace.adventures}}
+        <section class="at-adventure-group">
+          <h2>{{title}}</h2>
+          {{#each chapters}}
+          <details class="at-adventure-chapter" open>
+            <summary><strong>{{title}}</strong>{{#if planned}} <small>Planned</small>{{/if}}</summary>
+            {{#each encounters}}
+            <button type="button" class="at-adventure-entry" aria-current="{{selected}}" data-action="selectAdventureEncounter" data-journal-id="{{id}}">{{name}}</button>
+            {{/each}}
+            {{#if sideTracks.length}}<h3>Side tracks</h3>{{/if}}
+            {{#each sideTracks}}
+            <button type="button" class="at-adventure-entry at-adventure-side-track" aria-current="{{selected}}" data-action="selectAdventureEncounter" data-journal-id="{{id}}"><i class="fa-solid fa-code-branch" aria-hidden="true"></i> {{name}}</button>
+            {{/each}}
+            <button type="button" class="at-inline-link" data-action="createAdventureSideTrack" data-adventure-id="{{../id}}" data-chapter-id="{{id}}"><i class="fa-solid fa-plus" aria-hidden="true"></i> Add side track</button>
+          </details>
+          {{/each}}
+        </section>
+        {{else}}
+        <p class="at-empty">Import a GAP to browse its chapters and encounters here.</p>
+        {{/each}}
+      </aside>
+
+      {{#with adventureWorkspace.selected}}
+      <article class="at-adventure-reader at-profile-panel">
+        <header>
+          <div class="at-kicker">{{title}} · {{chapter}}{{#if sideTrack}} · Side track{{/if}}</div>
+          <h2>{{name}}</h2>
+          {{#if scene}}<button type="button" class="at-primary" data-action="openAdventureDocument" data-journal-id="{{id}}" data-document-id="{{scene.id}}" data-document-type="Scene"><i class="fa-solid fa-map" aria-hidden="true"></i> View scene · {{scene.name}}</button>{{/if}}
+          {{#if actors.length}}<div class="at-adventure-actor-links">
+            {{#each actors}}<button type="button" class="at-secondary" data-action="openAdventureDocument" data-journal-id="{{../id}}" data-document-id="{{id}}" data-document-type="Actor"><i class="fa-solid fa-id-card" aria-hidden="true"></i> {{name}}</button>{{/each}}
+          </div>{{/if}}
+        </header>
+        {{#each sections}}
+        <section class="at-adventure-block">
+          <h3>{{title}}</h3>
+          {{#each items}}<p>{{this}}</p>{{/each}}
+        </section>
+        {{/each}}
+        {{#unless sideTrack}}{{#unless scene}}<button type="button" class="at-inline-link" data-action="openMigration" data-transfer-adventure="true">Prepare scene and roll sheets</button>{{/unless}}{{/unless}}
+      </article>
+      {{/with}}
+    </section>
+    {{/if}}
     {{#if isCampaignToolsPeople}}<section data-at-people-workspace></section>{{/if}}
     {{#if isCampaignToolsVault}}<section data-at-private-vault-workspace></section>{{/if}}
     {{#if isCampaignToolsIndex}}<section class="at-campaign-index" data-at-campaign-index></section>{{/if}}
@@ -1495,6 +1544,7 @@
       <button type="button" data-action="navigate" data-tab="campaignToolsMemory"><i class="fa-solid fa-brain"></i><span>Memory</span></button>
       <button type="button" data-action="navigate" data-tab="campaignToolsAnalysis"><i class="fa-solid fa-magnifying-glass-chart"></i><span>Analysis</span></button>
       <button type="button" class="{{#if isCampaignToolsPeople}}active{{/if}}" data-action="navigate" data-tab="campaignToolsPeople"><i class="fa-solid fa-users"></i><span>NPCs, Contacts &amp; Items</span></button>
+      {{#if canUseAdventures}}<button type="button" class="{{#if isCampaignToolsAdventures}}active{{/if}}" data-action="navigate" data-tab="campaignToolsAdventures"><i class="fa-solid fa-book-open" aria-hidden="true"></i><span>Adventures</span></button>{{/if}}
       <button type="button" class="{{#if isCampaignToolsVault}}active{{/if}}" data-action="navigate" data-tab="campaignToolsVault"><i class="fa-solid fa-lock"></i><span>Private Vault</span></button>
       <button type="button" class="active" data-action="navigate" data-tab="campaignToolsAssistant"><i class="fa-solid fa-wand-magic-sparkles"></i><span>Assistant</span></button>
     </nav>
@@ -1553,6 +1603,7 @@
       <button type="button" data-action="navigate" data-tab="campaignToolsMemory"><i class="fa-solid fa-brain"></i><span>Memory</span></button>
       <button type="button" data-action="navigate" data-tab="campaignToolsAnalysis"><i class="fa-solid fa-magnifying-glass-chart"></i><span>Analysis</span></button>
       <button type="button" class="{{#if isCampaignToolsPeople}}active{{/if}}" data-action="navigate" data-tab="campaignToolsPeople"><i class="fa-solid fa-users"></i><span>NPCs, Contacts &amp; Items</span></button>
+      {{#if canUseAdventures}}<button type="button" class="{{#if isCampaignToolsAdventures}}active{{/if}}" data-action="navigate" data-tab="campaignToolsAdventures"><i class="fa-solid fa-book-open" aria-hidden="true"></i><span>Adventures</span></button>{{/if}}
       <button type="button" class="{{#if isCampaignToolsVault}}active{{/if}}" data-action="navigate" data-tab="campaignToolsVault"><i class="fa-solid fa-lock"></i><span>Private Vault</span></button>
       <button type="button" class="active" data-action="navigate" data-tab="campaignToolsAssistant"><i class="fa-solid fa-wand-magic-sparkles"></i><span>Assistant</span></button>
     </nav>
@@ -1580,6 +1631,7 @@
       <button type="button" data-action="navigate" data-tab="campaignToolsMemory"><i class="fa-solid fa-brain"></i><span>Memory</span></button>
       <button type="button" data-action="navigate" data-tab="campaignToolsAnalysis"><i class="fa-solid fa-magnifying-glass-chart"></i><span>Analysis</span></button>
       <button type="button" class="{{#if isCampaignToolsPeople}}active{{/if}}" data-action="navigate" data-tab="campaignToolsPeople"><i class="fa-solid fa-users"></i><span>NPCs, Contacts &amp; Items</span></button>
+      {{#if canUseAdventures}}<button type="button" class="{{#if isCampaignToolsAdventures}}active{{/if}}" data-action="navigate" data-tab="campaignToolsAdventures"><i class="fa-solid fa-book-open" aria-hidden="true"></i><span>Adventures</span></button>{{/if}}
       <button type="button" class="{{#if isCampaignToolsVault}}active{{/if}}" data-action="navigate" data-tab="campaignToolsVault"><i class="fa-solid fa-lock"></i><span>Private Vault</span></button>
       <button type="button" class="active" data-action="navigate" data-tab="campaignToolsAssistant"><i class="fa-solid fa-wand-magic-sparkles"></i><span>Assistant</span></button>
     </nav>
@@ -1602,6 +1654,7 @@
       <button type="button" data-action="navigate" data-tab="campaignToolsMemory"><i class="fa-solid fa-brain"></i><span>Memory</span></button>
       <button type="button" data-action="navigate" data-tab="campaignToolsAnalysis"><i class="fa-solid fa-magnifying-glass-chart"></i><span>Analysis</span></button>
       <button type="button" class="{{#if isCampaignToolsPeople}}active{{/if}}" data-action="navigate" data-tab="campaignToolsPeople"><i class="fa-solid fa-users"></i><span>NPCs, Contacts &amp; Items</span></button>
+      {{#if canUseAdventures}}<button type="button" class="{{#if isCampaignToolsAdventures}}active{{/if}}" data-action="navigate" data-tab="campaignToolsAdventures"><i class="fa-solid fa-book-open" aria-hidden="true"></i><span>Adventures</span></button>{{/if}}
       <button type="button" class="{{#if isCampaignToolsVault}}active{{/if}}" data-action="navigate" data-tab="campaignToolsVault"><i class="fa-solid fa-lock"></i><span>Private Vault</span></button>
       <button type="button" class="active" data-action="navigate" data-tab="campaignToolsAssistant"><i class="fa-solid fa-wand-magic-sparkles"></i><span>Assistant</span></button>
     </nav>
