@@ -79,3 +79,84 @@ if (!atGrRegister()) {
 Hooks.on("adventurersTomeAdapterRegistered", () => {
   if (!atGrRegistry()?.list?.().includes(ATGR_ADAPTER_ID)) atGrRegister();
 });
+
+
+function atGrRelationshipsProvider() {
+  if (game.system?.id !== "genesys-vtt") return null;
+  const provider = game.genesysVTT?.relationships;
+  if (provider?.version !== undefined && provider.version !== 1) return null;
+  return typeof provider?.listRelationships === "function" && typeof provider?.openRelationship === "function"
+    ? provider : null;
+}
+
+function atGrWorldActor(uuid, api) {
+  const match = typeof uuid === "string" && /^Actor\.([^.]+)$/.exec(uuid);
+  const actor = match ? game.actors?.get(match[1]) : null;
+  return actor && actor.uuid === uuid && api.canView(actor) ? actor : null;
+}
+
+function atGrRelationText(value) {
+  return typeof value === "string" ? value.trim() : "";
+}
+
+async function atGrListRelationships(uuid, api) {
+  const provider = atGrRelationshipsProvider();
+  if (!provider || !atGrWorldActor(uuid, api)) return [];
+  let rows;
+  try { rows = await provider.listRelationships(uuid); }
+  catch { return []; }
+  if (!Array.isArray(rows) || provider !== atGrRelationshipsProvider() || !atGrWorldActor(uuid, api)) return [];
+
+  const unique = new Map();
+  for (const row of rows) {
+    const id = atGrRelationText(row?.id);
+    const name = atGrRelationText(row?.name);
+    const visibility = atGrRelationText(row?.visibility);
+    if (!id || !name || unique.has(id) || (visibility === "gm" && !game.user?.isGM)) continue;
+    const target = atGrWorldActor(row.actorUuid, api);
+    unique.set(id, {
+      id, name, portrait: atGrRelationText(row.portrait), type: atGrRelationText(row.type),
+      subtype: atGrRelationText(row.subtype), attitude: atGrRelationText(row.attitude),
+      trust: Number.isFinite(row.trust) ? row.trust : atGrRelationText(row.trust),
+      lifeStatus: atGrRelationText(row.lifeStatus), lastKnownLocation: atGrRelationText(row.lastKnownLocation),
+      description: atGrRelationText(row.description),
+      history: Array.isArray(row.history) ? row.history.map(entry => ({
+        summary: atGrRelationText(entry?.summary), date: atGrRelationText(entry?.date)
+      })).filter(entry => entry.summary) : [],
+      visibility,
+      revision: Number.isInteger(row.revision) ? row.revision : atGrRelationText(row.revision),
+      targetActorId: target?.id ?? null
+    });
+  }
+  return [...unique.values()];
+}
+
+Hooks.on("adventurersTomeCoreApiReady", api => {
+  if (game.system?.id !== "genesys-vtt") return;
+  api.genesys = Object.freeze({
+    version: 1,
+    hasCapability(name) {
+      switch (name) {
+        case "relationships": return Boolean(atGrRelationshipsProvider());
+        case "tokenBuilder":
+        case "portrait": return typeof api.tokenBuilder?.open === "function";
+        case "diceVisualization": return api.diceTable?.isVisualizationEnabled?.() === true;
+        case "profileNavigation": return typeof api.openRef === "function";
+        default: return false;
+      }
+    },
+    listRelationships: actorUuid => atGrListRelationships(actorUuid, api),
+    async openRelationship(actorUuid, relationshipId) {
+      const provider = atGrRelationshipsProvider();
+      if (!provider || typeof relationshipId !== "string") return false;
+      const rows = await atGrListRelationships(actorUuid, api);
+      if (provider !== atGrRelationshipsProvider() || !rows.some(row => row.id === relationshipId)) return false;
+      try { return (await provider.openRelationship(actorUuid, relationshipId)) !== false; }
+      catch { return false; }
+    },
+    async openProfile(actorUuid) {
+      const actor = atGrWorldActor(actorUuid, api);
+      return actor ? api.openRef(api.refForDocument(actor)) : false;
+    }
+  });
+});

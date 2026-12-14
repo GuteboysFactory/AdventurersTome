@@ -11,7 +11,7 @@ permissions:
 
 jobs:
   release:
-    if: github.ref == 'refs/heads/main'
+    if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/genesys/adventure-import'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -25,6 +25,10 @@ jobs:
           set -euo pipefail
           VERSION="$(node -p "require('./module.json').version")"
           test -n "$VERSION"
+          if [[ "$GITHUB_REF" == "refs/heads/genesys/adventure-import" && "$VERSION" != "2.1.34-qa.1" ]]; then
+            echo "The Genesys branch can publish only 2.1.34-qa.1." >&2
+            exit 1
+          fi
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
           node -e "JSON.parse(require('fs').readFileSync('module.json','utf8'))"
 
@@ -308,6 +312,18 @@ jobs:
           VERSION: ${{ steps.manifest.outputs.version }}
         run: |
           set -euo pipefail
+          if [[ "$GITHUB_REF" == "refs/heads/genesys/adventure-import" ]]; then
+            test "$VERSION" = "2.1.34-qa.1"
+            if git show-ref --verify --quiet "refs/tags/$VERSION" || gh release view "$VERSION" >/dev/null 2>&1; then
+              echo "Genesys prerelease $VERSION already exists." >&2
+              exit 1
+            fi
+            gh release create "$VERSION" dist/module.json dist/adventurers-tome.zip \
+              --target "$GITHUB_SHA" --prerelease --latest=false \
+              --title "Adventurer's Tome $VERSION — Genesys preview" \
+              --notes-file docs/GENESYS_QA_1.md
+            exit 0
+          fi
           PRERELEASE_ARGS=()
           if [[ "$VERSION" == *-* ]]; then PRERELEASE_ARGS+=(--prerelease); fi
           NOTES="Adventurer's Tome $VERSION test build."

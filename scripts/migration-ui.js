@@ -76,6 +76,9 @@ import './migration-portraits.js';
   }
   class TomeMigrationApp extends HandlebarsApplicationMixin(ApplicationV2) {
     static DEFAULT_OPTIONS={id:'tome-migration-toolkit',classes:['at-migration'],window:{title:'Tome Import & Export',resizable:true},position:{width:950,height:760},actions:{
+      previewGap:function(){return this.previewGap();},
+      importGapBrief:function(_event,button){return this.importGapBrief(button.dataset.encounterId);},
+      openGapBrief:function(){return this.openGapBrief();},
       prepareTaf:function(){return this.prepareTaf();},analyzeImported:function(){return this.analyzeImported();},restoreGmPrivate:function(){return this.restoreGmPrivate();},repairSceneBackgrounds:function(){return this.repairSceneBackgrounds();},
       openPendingGmNotes:function(){return this.openPendingGmNotes();},ignorePendingGmNotes:function(){return this.analyze({skipPending:true});},
       applyContent:function(){return this.applyContent();},undoContent:function(){return this.undoContent();},clearHistory:function(){return this.clearHistory();},downloadContent:function(){return this.downloadContent();},copyContent:function(){return this.downloadContent(true);},personalImport:function(){return this.personalImport();},personalExport:function(){return this.personalExport();},
@@ -99,7 +102,8 @@ import './migration-portraits.js';
         const key=`${row.type}:${row.sourceData.type||''}:${row.notes.join(' ')}`,group=unsupported.get(key)||{type:row.type,sourceType:row.sourceData.type||'',reason:row.notes.join(' '),count:0};group.count++;unsupported.set(key,group);
       }
       const userRows=(this.importPackage?.privateData?.users||[]).map(source=>({id:source.id,name:source.name,isExportingGM:source.id===this.importPackage.privateData.gmOwnerId,keepPrivate:this.userMapping?.[source.id]===null,createPlayer:this.userMapping?.[source.id]==='new-player',options:(game.users?.contents||[]).map(user=>({id:user.id,name:user.name,selected:this.userMapping?.[source.id]===user.id}))}));
-      return {isGM:true,sceneBackgroundRepairs,sceneBackgroundRepairResult:this.sceneBackgroundRepairResult,contactRepairSummary,...this.tafContext(),gmPrivateBundle:this.gmPrivateBundle,gmPrivateMappings:this.gmPrivateBundle?AdventurersTomeGmPrivateTransfer.mappings(privateEnv(),this.gmPrivateBundle):[],gmPrivateSameWorld:this.gmPrivateBundle?.source.worldId===game.world.id,gmPrivateResult:this.gmPrivateResult,isGmPrivateExport:this.exportKind==='gm-private',isPlayerSafeExport:this.exportKind==='player-safe',isCampaignExport:this.exportKind==='campaign',exportKinds:['campaign','gm-private','portable','player-safe','backup'].map(id=>({id,label:({campaign:'Move campaign (ZIP)','gm-private':'GM Notes & Vault (private JSON)',portable:'Tome content package (JSON)','player-safe':'Player-safe content (JSON)',backup:'Private GM archive (JSON)'})[id],selected:this.exportKind===id})),jsonExport:this.jsonExport,contentText:this.contentText,contentMode:this.contentMode,contentModes:['auto','session','quest','package'].map(id=>({id,selected:this.contentMode===id})),contentPreview:this.contentPreview,contentResult:this.contentResult,isContentImport:Boolean(this.contentPreview||this.contentResult),importHistory:api().getImportHistoryView?.()||[],hasContentUndo:api().hasImportUndo?.(),userRows,hasPrivateData:Boolean(this.importPackage?.privateData),buildVersion:api().migration.revision,isImport:this.activeTab!=='export',isExport:this.activeTab==='export',importFileName:this.importFileName,canDoImport:Boolean(this.importResult?.relationshipsPending)||this.importPlan?.rows.some(row=>Boolean(row.data)&&!completed.has(row.sourceUuid))||Boolean(this.importPlan?.privateData&&(!this.importResult||this.importResult.partial)),busy:this.busy,error:this.error,importProgress:this.importProgress,hasAnalysis:Boolean(m),canDownload:Boolean(m)&&!this.busy,
+      const canUseGap = game.system.id === "genesys-vtt";
+      return {isGM:true,canUseGap,gapPreview:canUseGap ? this.gapPreview : null,gapBrief:canUseGap ? this.gapBrief : null,sceneBackgroundRepairs,sceneBackgroundRepairResult:this.sceneBackgroundRepairResult,contactRepairSummary,...this.tafContext(),gmPrivateBundle:this.gmPrivateBundle,gmPrivateMappings:this.gmPrivateBundle?AdventurersTomeGmPrivateTransfer.mappings(privateEnv(),this.gmPrivateBundle):[],gmPrivateSameWorld:this.gmPrivateBundle?.source.worldId===game.world.id,gmPrivateResult:this.gmPrivateResult,isGmPrivateExport:this.exportKind==='gm-private',isPlayerSafeExport:this.exportKind==='player-safe',isCampaignExport:this.exportKind==='campaign',exportKinds:['campaign','gm-private','portable','player-safe','backup'].map(id=>({id,label:({campaign:'Move campaign (ZIP)','gm-private':'GM Notes & Vault (private JSON)',portable:'Tome content package (JSON)','player-safe':'Player-safe content (JSON)',backup:'Private GM archive (JSON)'})[id],selected:this.exportKind===id})),jsonExport:this.jsonExport,contentText:this.contentText,contentMode:this.contentMode,contentModes:['auto','session','quest','package'].map(id=>({id,selected:this.contentMode===id})),contentPreview:this.contentPreview,contentResult:this.contentResult,isContentImport:Boolean(this.contentPreview||this.contentResult),importHistory:api().getImportHistoryView?.()||[],hasContentUndo:api().hasImportUndo?.(),userRows,hasPrivateData:Boolean(this.importPackage?.privateData),buildVersion:api().migration.revision,isImport:this.activeTab!=='export',isExport:this.activeTab==='export',importFileName:this.importFileName,canDoImport:Boolean(this.importResult?.relationshipsPending)||this.importPlan?.rows.some(row=>Boolean(row.data)&&!completed.has(row.sourceUuid))||Boolean(this.importPlan?.privateData&&(!this.importResult||this.importResult.partial)),busy:this.busy,error:this.error,importProgress:this.importProgress,hasAnalysis:Boolean(m),canDownload:Boolean(m)&&!this.busy,
         importPlan:this.importPlan?{warnings:this.importPlan.warnings,excludedSystemEntries:this.importPlan.excludedSystemEntries}:null,importResult:this.importResult,hasPackage:Boolean(this.importPackage),unsupportedGroups:[...unsupported.values()],showAllMappings:Boolean(this.showAllMappings),targetWorld:game.world.title||game.world.id,targetId:game.system.id,
         importReadyCount:this.importPlan?.rows.filter(row=>!completed.has(row.sourceUuid)&&(row.status==='ready'||row.approved)).length||0,skippedDefinitionCount:this.importPlan?.rows.filter(row=>row.intentionalExclusion).length||0,importExceptionCount:this.importPlan?.rows.filter(row=>row.status!=='ready'&&!row.intentionalExclusion&&!row.approved).length||0,
         importRows:this.importPlan?.rows.map((row,index)=>({row,index})).filter(({row})=>this.showAllMappings||row.sourceUuid===this.contactEditSource||(row.status!=='ready'&&row.status!=='unsupported'&&!row.approved&&!(tafBatchMode&&!row.choice.tafTransfer&&['Actor','Item'].includes(row.type)))).map(({row,index})=>({...row,index,collapseDetails:tafBatchMode&&row.sourceUuid!==this.contactEditSource,contactRepairs:[...(row.contactRepairs||[])].sort(byRole).map(repair=>({...repair,options:(this.importPackage?.documents||[]).filter(entry=>entry.documentType==='Actor'&&!entry.packId&&entry.sourceUuid!==row.sourceUuid&&!AdventurersTomeMigrationCore.systemLibraryCopy(entry.sourceData)).map(entry=>({uuid:entry.sourceUuid,name:entry.name,selected:repair.selectedUuid===entry.sourceUuid})).sort((a,b)=>a.name.localeCompare(b.name))})),preview:row.data?JSON.stringify(row.data,null,2):'',isTafActor:row.type==='Actor'&&this.importPackage?.manifest.source.systemId==='taf'&&game.system.id==='realm-guard',canImport:Boolean(row.data),isCharacter:row.choice.type==='character',isNpc:row.choice.type==='npc',suggestions:this.mappingSuggestions(row)}))||[],
@@ -206,6 +210,40 @@ import './migration-portraits.js';
       }
       return choices;
     }
+    async previewGap() {
+      gm();
+      if (game.system.id !== "genesys-vtt" || this.busy) return;
+      const file = (this.element?.[0] || this.element).querySelector('[name="gapPackage"]')?.files?.[0];
+      this.gapPreview = null;
+      this.gapBrief = null;
+      return this.run(async signal => {
+        const {previewGap} = await import("./gap-preview.mjs");
+        this.gapPreview = await previewGap(file, {
+          systemId: game.system.id, digest: AdventurersTomeMigrationCore.digest, signal
+        });
+      });
+    }
+
+    async importGapBrief(encounterId) {
+      gm();
+      if (game.system.id !== "genesys-vtt" || this.busy || !this.gapPreview) return;
+      this.gapBrief = null;
+      return this.run(async signal => {
+        const {createGapEncounterBrief} = await import("./gap-preview.mjs");
+        this.gapBrief = await createGapEncounterBrief(this.gapPreview, encounterId, {
+          canWrite: () => !signal.aborted && game.user?.isGM && game.system.id === "genesys-vtt",
+          digest: AdventurersTomeMigrationCore.digest,
+          get: id => game.journal.get(id),
+          create: data => getDocumentClass("JournalEntry").create(data, {keepId: true})
+        });
+      });
+    }
+
+    openGapBrief() {
+      gm();
+      if (game.system.id === "genesys-vtt" && this.gapBrief) return game.journal.get(this.gapBrief.id)?.sheet?.render(true);
+    }
+
     async loadPackage() {
       const root=this.element?.[0]||this.element,file=root.querySelector('[name="migrationPackage"]')?.files?.[0];
       if(this.busy)return;this.importAnalysis=null;this.sceneBackgroundRepairResult=null;this.contactEditSource=null;this.contactEditPinned=false;this.gmPrivateBundle=null;this.gmPrivateResult=null;this.contentPreview=null;this.contentResult=null;this.importPlan=null;this.importPackage=null;this.importResult=null;this.importFileName=file?.name||'';

@@ -13,6 +13,36 @@
   </div>
   {{/if}}{{/if}}{{/if}}
   <section data-migration-panel="import" {{#unless isImport}}hidden{{/unless}}><h2>Import</h2><p>Import into <strong>{{targetWorld}}</strong>. Campaign ZIPs create GM-only copies. Text and Tome packages offer reviewed Create, Update or Skip choices.</p>
+    {{#if canUseGap}}
+    <details {{#if gapPreview}}open{{/if}} data-gap-import>
+      <summary>Import Adventure (GAP)</summary>
+      <p>Preview a Genesys Adventure Pack and import a selected encounter as a private GM brief.</p>
+      <label>GAP or source ZIP <input type="file" name="gapPackage" accept=".gap,.zip" {{#if busy}}disabled{{/if}}></label>
+      <button type="button" class="at-migration-primary" data-action="previewGap" {{#if busy}}disabled{{/if}}>Preview Adventure</button>
+      {{#if gapPreview}}
+      <h3>{{gapPreview.title}} · {{gapPreview.version}}</h3>
+      <p>{{gapPreview.encounters.length}} encounters. Briefs include map references and participants for GM review.</p>
+      <ul>{{#each gapPreview.chapters}}<li>{{title}} · {{status}}{{#unless included}} (chapter data absent){{/unless}}</li>{{/each}}</ul>
+      {{#each gapPreview.warnings}}<p class="at-migration-notice">{{this}}</p>{{/each}}
+      {{#each gapPreview.encounters}}
+      <details>
+        <summary>{{name}}{{#if status}} · {{status}}{{/if}}</summary>
+        {{#if scene}}<p>Scene · {{scene}}</p>{{/if}}
+        {{#if map}}<p>Map · {{map}}{{#if needsCalibration}} · Grid calibration required{{/if}}</p>{{/if}}
+        {{#each participants}}<p>{{quantity}} × {{name}}{{#if grouping}} · {{grouping}}{{/if}}{{#if optional}} · Optional{{/if}}</p>{{/each}}
+        {{#each checks}}<p>{{skill}} · {{difficulty}} · {{purpose}}</p>{{/each}}
+        {{#each objectives}}<p>{{this}}</p>{{/each}}
+        {{#if gmGuidance.length}}<details><summary>GM guidance</summary>{{#each gmGuidance}}<p>{{this}}</p>{{/each}}</details>{{/if}}
+        {{#each sources}}<p>{{source}}{{#if section}} · {{section}}{{/if}}{{#if pdfPage}} · PDF p. {{pdfPage}}{{/if}}{{#if printedPage}} · Printed p. {{printedPage}}{{/if}}</p>{{/each}}
+        <button type="button" data-action="importGapBrief" data-encounter-id="{{id}}" {{#if ../busy}}disabled{{/if}}>Import GM brief</button>
+      </details>
+      {{/each}}
+      {{/if}}
+      {{#if gapBrief}}<p role="status">{{#if gapBrief.reused}}Existing GM brief found.{{else}}GM brief created.{{/if}}
+        <button type="button" data-action="openGapBrief" {{#if busy}}disabled{{/if}}>Open GM brief</button>
+      </p>{{/if}}
+    </details>
+    {{/if}}
     <details {{#unless hasPackage}}open{{/unless}}><summary>Choose a file or paste content</summary>
     <h3>1. Choose your file</h3><input type="file" name="migrationPackage" accept=".zip,.md,.markdown,.txt,.json" {{#if busy}}disabled{{/if}}>
     <details><summary>Paste text instead / choose log type</summary><label>Content type<select name="contentMode">{{#each contentModes}}<option value="{{id}}" {{#if selected}}selected{{/if}}>{{id}}</option>{{/each}}</select></label><label>Session, Quest log or Tome JSON<textarea name="contentText" rows="8">{{contentText}}</textarea></label></details><p>Campaign ZIP, Tome JSON, Markdown and text are recognized automatically.</p><h3>2. Preview before importing</h3><p>Check what can be imported. Preview does not create documents.</p><button class="at-migration-primary" type="button" data-action="loadPackage" {{#if busy}}disabled{{/if}}>Preview Import</button>

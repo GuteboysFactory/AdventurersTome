@@ -5210,6 +5210,7 @@ class AdventurersTomeApp extends HandlebarsApplicationMixin(ApplicationV2) {
       selectSession: this._onSelectSession,
       openActor: this._onOpenActor,
       openProfile: this._onOpenProfile,
+      openGenesysRelationship: this._onOpenGenesysRelationship,
       editProfile: this._onEditProfile,
       cancelProfileEdit: this._onCancelProfileEdit,
       saveProfile: this._onSaveProfile,
@@ -5786,6 +5787,8 @@ class AdventurersTomeApp extends HandlebarsApplicationMixin(ApplicationV2) {
 
       const semanticRelations = contextualSemanticRelationsForActor(profileActor);
       const relations = convergeContextualRelations(manualRelations, semanticRelations);
+      const genesys = globalThis.ATTestAI.modules.get(MODULE_ID)?.api?.genesys;
+      const genesysRelations = this.profileEditing ? [] : await genesys?.listRelationships(profileActor.uuid) ?? [];
 
       const firstSession = profile.firstSessionId ? game.journal.get(profile.firstSessionId) : null;
       const actorCampaignSessions = linkedSessionsForTarget(profileActor, base, sessions, "actors", ["Characters", "Character", "People", "Personer", "Companions", "Följeslagare"]);
@@ -5824,6 +5827,7 @@ class AdventurersTomeApp extends HandlebarsApplicationMixin(ApplicationV2) {
         firstSession: canViewInTome(firstSession) ? entryView(firstSession) : (actorCampaignSessions[0] || null),
         facts: profile.facts,
         relations,
+        genesysRelations,
         incomingRelations,
         campaignSessions: actorCampaignSessions,
         campaignQuests: actorCampaignQuests,
@@ -7827,6 +7831,15 @@ class AdventurersTomeApp extends HandlebarsApplicationMixin(ApplicationV2) {
     return game.modules.get(MODULE_ID)?.api?.diceTable?.openSettings?.();
   }
 
+  static async _onOpenGenesysRelationship(_event, target) {
+    const actor = game.actors.get(this.activeActorId);
+    const genesys = globalThis.ATTestAI.modules.get(MODULE_ID)?.api?.genesys;
+    if (this.activeTab !== "profile" || !actor || !genesys) return;
+    if (!await genesys.openRelationship(actor.uuid, target.dataset.relationshipId)) {
+      ui.notifications.warn(game.i18n.localize("AT.Genesys.RelationshipUnavailable"));
+    }
+  }
+
   static async _onOpenProfile(_event, target) {
     const actor = game.actors.get(target.dataset.actorId);
     if (!actor || !canViewInTome(actor)) {
@@ -9665,6 +9678,11 @@ function flushQueuedTomeRefresh() {
 }
 
 function scheduleIndexViewRefresh() {scheduleTomeRefresh(null,null,{adventurersTomeDerivedLinks:true});}
+Hooks.on("genesysVttRelationshipsChanged", () => {
+  if (game.system?.id === "genesys-vtt" && tomeApp?.rendered && tomeApp.activeTab === "profile" && !tomeApp.profileEditing) {
+    scheduleTomeRefresh(null, null, {adventurersTomeDerivedLinks:true});
+  }
+});
 
 for (const hookName of ["createActor", "updateActor", "deleteActor", "createJournalEntry", "updateJournalEntry", "deleteJournalEntry", "createJournalEntryPage", "updateJournalEntryPage", "deleteJournalEntryPage"]) {
   Hooks.on(hookName, scheduleTomeRefresh);

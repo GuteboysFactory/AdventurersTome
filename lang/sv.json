@@ -1,4 +1,12 @@
 {
+  "AT.Genesys.OpenRelationship": "Öppna i Genesys",
+  "AT.Genesys.OpenProfile": "Tome-profil",
+  "AT.Genesys.RelationshipUnavailable": "Genesys-relationen är inte längre tillgänglig.",
+  "AT.Genesys.Attitude": "Inställning",
+  "AT.Genesys.Trust": "Förtroende",
+  "AT.Genesys.LifeStatus": "Livsstatus",
+  "AT.Genesys.LastKnownLocation": "Senast kända plats",
+  "AT.Genesys.History": "Historik",
   "AT.Title": "Adventurer's Tome",
   "AT.Launch": "Öppna Adventurer's Tome",
   "AT.GenericAdventurer": "Äventyrare",

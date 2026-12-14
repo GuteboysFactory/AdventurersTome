@@ -600,6 +600,25 @@
     <section class="at-profile-relations at-profile-panel" data-at-index-region="profile-relations">
       <div class="at-profile-section-heading"><i class="fa-solid fa-people-arrows"></i><h2>Relations</h2></div>
       <div class="at-relation-grid">
+        {{#each profileView.genesysRelations}}
+        <article class="at-relation-card">
+          {{#if portrait}}<img data-at-tome-image src="{{atImageSrc portrait}}" alt="">{{else}}<i class="fa-solid fa-user" aria-hidden="true"></i>{{/if}}
+          <span>
+            <strong>{{name}}</strong>
+            <em>{{type}}{{#if subtype}} · {{subtype}}{{/if}}</em>
+            {{#if attitude}}<small>{{localize "AT.Genesys.Attitude"}} · {{attitude}}</small>{{/if}}
+            {{#if trust includeZero=true}}<small>{{localize "AT.Genesys.Trust"}} · {{trust}}</small>{{/if}}
+            {{#if lifeStatus}}<small>{{localize "AT.Genesys.LifeStatus"}} · {{lifeStatus}}</small>{{/if}}
+            {{#if lastKnownLocation}}<small>{{localize "AT.Genesys.LastKnownLocation"}} · {{lastKnownLocation}}</small>{{/if}}
+            {{#if description}}<small>{{description}}</small>{{/if}}
+            {{#if history.length}}<details><summary>{{localize "AT.Genesys.History"}}</summary>
+              {{#each history}}<small>{{#if date}}{{date}} · {{/if}}{{summary}}</small>{{/each}}
+            </details>{{/if}}
+            <button type="button" class="at-inline-link" data-action="openGenesysRelationship" data-relationship-id="{{id}}">{{localize "AT.Genesys.OpenRelationship"}}</button>
+            {{#if targetActorId}}<button type="button" class="at-inline-link" data-action="openProfile" data-actor-id="{{targetActorId}}">{{localize "AT.Genesys.OpenProfile"}}</button>{{/if}}
+          </span>
+        </article>
+        {{/each}}
         {{#each profileView.relations}}
         <button type="button" class="at-relation-card {{#if semantic}}is-semantic{{/if}}" data-action="{{action}}" {{#if actorId}}data-actor-id="{{actorId}}"{{/if}} {{#if journalId}}data-journal-id="{{journalId}}"{{/if}} {{#unless action}}disabled{{/unless}}>
           <img data-at-tome-image src="{{atImageSrc target.img}}" alt="{{target.name}}">
@@ -614,7 +633,7 @@
           </span>
           {{#if action}}<i class="fa-solid fa-chevron-right"></i>{{else}}<i class="fa-solid fa-link-slash"></i>{{/if}}
         </button>
-        {{else}}<div class="at-empty at-wide">No relationships have been discovered yet.</div>{{/each}}
+        {{else}}{{#unless profileView.genesysRelations.length}}<div class="at-empty at-wide">No relationships have been discovered yet.</div>{{/unless}}{{/each}}
       </div>
     </section>
     {{/if}}

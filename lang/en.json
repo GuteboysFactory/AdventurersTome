@@ -1,4 +1,12 @@
 {
+  "AT.Genesys.OpenRelationship": "Open in Genesys",
+  "AT.Genesys.OpenProfile": "Tome profile",
+  "AT.Genesys.RelationshipUnavailable": "This Genesys relationship is no longer available.",
+  "AT.Genesys.Attitude": "Attitude",
+  "AT.Genesys.Trust": "Trust",
+  "AT.Genesys.LifeStatus": "Life status",
+  "AT.Genesys.LastKnownLocation": "Last known location",
+  "AT.Genesys.History": "History",
   "AT.Title": "Adventurer's Tome",
   "AT.Launch": "Open Adventurer's Tome",
   "AT.GenericAdventurer": "Adventurer",

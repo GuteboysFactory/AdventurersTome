@@ -506,6 +506,7 @@ Hooks.once("ready", () => {
   const api = game.modules.get(ID)?.api;
   if (api) api.diceTable = Object.freeze({
     version: 1, flag: DICE_FLAG, prepareChatStage, openSettings: openDiceSettings, registerDicePool,
+    isVisualizationEnabled: () => enabled() && game.settings.get(ID, "diceAnimate") === true,
     isStageActive(message, key) { return Boolean(key && readStage(message)?.timing.key === key); },
     async waitForStage(timing) {
       while (enabled() && activeTiming(timing, timing?.dice?.length, serverNow())) {
