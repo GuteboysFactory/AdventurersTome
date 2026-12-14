@@ -3,6 +3,7 @@ const MAX_ENTRY = 24 * 1024 * 1024;
 const MAX_EXPANDED = 128 * 1024 * 1024;
 const MAX_JSON = 1024 * 1024;
 const decoder = new TextDecoder("utf-8", {fatal: true});
+const reviewedSources = new WeakMap();
 
 function validPath(path) {
   return typeof path === "string" && path.length <= 512 &&
@@ -152,7 +153,7 @@ export async function previewGap(file, {systemId, digest, signal} = {}) {
   }
   for (const id of [...encounters.keys()].sort()) orderedEncounters.add(id);
 
-  return {
+  const preview = {
     id: manifest.id, title: text(manifest.title), version: text(manifest.packVersion),
     chapters: adventure.chapters.map(row => ({title: text(row.title), status: text(row.status), included: chapters.has(row.id)})),
     warnings,
@@ -183,9 +184,20 @@ export async function previewGap(file, {systemId, digest, signal} = {}) {
       };
     })
   };
+  reviewedSources.set(preview, {scenes, actors, encounters, read});
+  return preview;
 }
 
-
+export function getGapEncounterSource(preview, encounterId) {
+  const state = reviewedSources.get(preview);
+  const encounter = state?.encounters.get(encounterId);
+  if (!encounter) return null;
+  const scene = state.scenes.get(encounter.sceneId);
+  return {encounter, scene, actors: state.actors, async readMap() {
+    const path = scene?.asset;
+    return {path, bytes: await state.read(path, MAX_ENTRY)};
+  }};
+}
 
 function escapeHtml(value) {
   return String(value ?? "").replace(/[&<>"']/g, char => ({

@@ -3,6 +3,7 @@ import {createHash} from "node:crypto";
 import test from "node:test";
 import {deflateRawSync} from "node:zlib";
 import {createGapEncounterBrief, previewGap} from "../scripts/gap-preview.mjs";
+import {materializeGapEncounter} from "../scripts/gap-materialize.mjs";
 
 const digest = bytes => createHash("sha256").update(bytes).digest("hex");
 const options = {systemId: "genesys-vtt", digest};
@@ -13,14 +14,21 @@ const encounter = {
 };
 const bytes = value => Buffer.from(JSON.stringify(value));
 
-function fixture({prefix = "", changed = false} = {}) {
+function fixture({prefix = "", changed = false, withMap = false} = {}) {
   const files = {
     "adventure.json": bytes({id: "example", chapters: [{id: "example.chapter", title: "Chapter one"}]}),
-    "actors/goblin.json": bytes({id: "example.actor.goblin", name: "Goblin Raider"}),
+    "actors/goblin.json": bytes({
+      id: "example.actor.goblin", name: "Goblin Raider", actorType: "minion",
+      characteristics: {brawn: 2, agility: 3, intellect: 1, cunning: 2, willpower: 1, presence: 1},
+      woundThreshold: 5, soak: 3, defense: {melee: 0, ranged: 0}, groupSkills: ["Melee"],
+      attacks: [{name: "Dog Slicer", skill: "Melee", damage: 5, critical: 3, range: "Engaged"}]
+    }),
     "chapters/one.json": bytes({id: "example.chapter", title: "Chapter one"}),
-    "scenes/festival.json": bytes({id: "example.scene", name: "Festival Square", grid: {calibration: "required"}}),
+    "scenes/festival.json": bytes({id: "example.scene", name: "Festival Square",
+      ...(withMap ? {asset: "assets/maps/festival.png"} : {}), grid: {enabled: true, calibration: "required"}}),
     "encounters/raid.json": bytes(encounter)
   };
+  if (withMap) files["assets/maps/festival.png"] = Buffer.from("map bytes");
   files["checksums.json"] = bytes({algorithm: "sha256", files: Object.entries(files).map(([path, data]) => ({
     path, bytes: data.length, sha256: digest(data)
   }))});
@@ -99,4 +107,62 @@ test("a reviewed GM brief escapes markup, stays private and reuses its stable do
   assert.equal(journal.flags["adventurers-tome"].access.visibility, "gm");
   assert.match(journal.pages[0].text.content, /&lt;script&gt;GM secret/);
   assert.equal(docs.size, 1);
+});
+
+test("full GAP import stages a private map, one three-member Actor, and links on an existing brief", async () => {
+  const plan = await previewGap(fixture({withMap: true}), options);
+  const documents = new Map();
+  let uploads = 0;
+  let canWrite = true;
+  const env = {
+    digest, canWrite: () => canWrite, initializeScene: data => {
+      data.levels = [{background: data.background}];
+    },
+    validateActor: data => assert.equal(data.system.role, "minion"),
+    async uploadMap({path}) {
+      assert.equal(path, "assets/maps/festival.png");
+      uploads++;
+      return {path: "worlds/qa/festival.png", width: 1400, height: 900};
+    },
+    get: (type, id) => documents.get(type + "." + id),
+    async create(type, data) {
+      const row = {...data, id: data._id, getFlag: (scope, key) => data.flags[scope][key]};
+      if (type === "JournalEntry") {
+        row.pages = new Map();
+        row.createEmbeddedDocuments = async (_type, pages) => pages.map(page => {
+          const embedded = {...page, id: page._id, getFlag: (scope, key) => page.flags[scope][key]};
+          row.pages.set(page._id, embedded);
+          return embedded;
+        });
+      }
+      documents.set(type + "." + data._id, row);
+      return row;
+    }
+  };
+  const brief = await createGapEncounterBrief(plan, encounter.id, {
+    ...env, get: id => env.get("JournalEntry", id), create: data => env.create("JournalEntry", data)
+  });
+  await assert.rejects(materializeGapEncounter(plan, encounter.id, {gridSize: 110}, env), /Confirm the map/);
+  const first = await materializeGapEncounter(plan, encounter.id, {mapApproved: true, gridSize: 110}, env);
+  assert.equal(first.brief.id, brief.id);
+  assert.equal(first.actors.length, 1);
+  const actor = env.get("Actor", first.actors[0].id);
+  assert.deepEqual(actor.system.minionGroup, {members: 3, memberWoundThreshold: 5, casualties: 0, groupSkillIds: ["melee"]});
+  assert.equal(actor.system.wounds.threshold, 15);
+  assert.equal(actor.items[0].system.damageCharacteristic, "none");
+  assert.deepEqual(actor.ownership, {default: 0});
+  const scene = env.get("Scene", first.sceneId);
+  assert.equal(scene.levels[0].background.src, "worlds/qa/festival.png");
+  assert.equal(scene.navigation, false);
+  assert.equal(scene.grid.size, 110);
+  assert.deepEqual(scene.ownership, {default: 0});
+  const journal = env.get("JournalEntry", brief.id);
+  assert.match([...journal.pages.values()][0].text.content, /@UUID\[Actor\./);
+  assert.match([...journal.pages.values()][0].text.content, /@UUID\[Scene\./);
+  await materializeGapEncounter(plan, encounter.id, {mapApproved: false}, env);
+  assert.equal(documents.size, 3);
+  assert.equal(journal.pages.size, 1);
+  assert.equal(uploads, 1);
+  canWrite = false;
+  await assert.rejects(materializeGapEncounter(plan, encounter.id, {}, env), /Only a GM/);
 });

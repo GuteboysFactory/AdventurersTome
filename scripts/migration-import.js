@@ -417,5 +417,5 @@ globalThis.ATTestAI.assertEnabled();
     return Object.freeze({readPackage,prepare,prepareTaf,proposeTaf,tafGroups,execute,reuseMappings,approveReady,classifyUnknown,
       countSceneBackgroundRepairs:pkg=>sceneBackgroundRepairs(pkg).length,repairSceneBackgrounds,revision:AdventurersTomeMigrationCore.revision});
   }
-  globalThis.AdventurersTomeMigrationImport=Object.freeze({readPackage,createImporter});
+  globalThis.AdventurersTomeMigrationImport=Object.freeze({readPackage,createImporter,initializeSceneLevel});
 })();

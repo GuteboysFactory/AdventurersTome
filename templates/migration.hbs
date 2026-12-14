@@ -16,7 +16,7 @@
     {{#if canUseGap}}
     <details {{#if gapPreview}}open{{/if}} data-gap-import>
       <summary>Import Adventure (GAP)</summary>
-      <p>Preview a Genesys Adventure Pack and import a selected encounter as a private GM brief.</p>
+      <p>Preview a Genesys Adventure Pack and import a selected encounter as a scene, roll sheets and a private GM brief.</p>
       <label>GAP or source ZIP <input type="file" name="gapPackage" accept=".gap,.zip" {{#if busy}}disabled{{/if}}></label>
       <button type="button" class="at-migration-primary" data-action="previewGap" {{#if busy}}disabled{{/if}}>Preview Adventure</button>
       {{#if gapPreview}}
@@ -25,7 +25,7 @@
       <ul>{{#each gapPreview.chapters}}<li>{{title}} · {{status}}{{#unless included}} (chapter data absent){{/unless}}</li>{{/each}}</ul>
       {{#each gapPreview.warnings}}<p class="at-migration-notice">{{this}}</p>{{/each}}
       {{#each gapPreview.encounters}}
-      <details>
+      <details data-gap-encounter>
         <summary>{{name}}{{#if status}} · {{status}}{{/if}}</summary>
         {{#if scene}}<p>Scene · {{scene}}</p>{{/if}}
         {{#if map}}<p>Map · {{map}}{{#if needsCalibration}} · Grid calibration required{{/if}}</p>{{/if}}
@@ -34,9 +34,24 @@
         {{#each objectives}}<p>{{this}}</p>{{/each}}
         {{#if gmGuidance.length}}<details><summary>GM guidance</summary>{{#each gmGuidance}}<p>{{this}}</p>{{/each}}</details>{{/if}}
         {{#each sources}}<p>{{source}}{{#if section}} · {{section}}{{/if}}{{#if pdfPage}} · PDF p. {{pdfPage}}{{/if}}{{#if printedPage}} · Printed p. {{printedPage}}{{/if}}</p>{{/each}}
+        {{#if map}}
+        <fieldset {{#if ../busy}}disabled{{/if}}>
+          <legend>Create scene and Genesys roll sheets</legend>
+          <label>Grid size (pixels) <input name="gapGridSize" type="number" min="50" max="400" value="100" step="1"></label>
+          <label><input name="gapMapApproved" type="checkbox"> I confirm the map image is safe for players. Foundry stores uploaded media as accessible files.</label>
+          <label><input name="gapIncludeOptional" type="checkbox"> Include optional participants</label>
+          <button type="button" class="at-migration-primary" data-action="importGapEncounter" data-encounter-id="{{id}}">Import Encounter</button>
+        </fieldset>
+        {{/if}}
         <button type="button" data-action="importGapBrief" data-encounter-id="{{id}}" {{#if ../busy}}disabled{{/if}}>Import GM brief</button>
       </details>
       {{/each}}
+      {{/if}}
+      {{#if gapEncounter}}
+      <p role="status">Encounter ready to review · {{gapEncounter.sceneName}}</p>
+      <button type="button" data-action="openGapScene" {{#if busy}}disabled{{/if}}>View scene as GM</button>
+      {{#each gapEncounter.actors}}<button type="button" data-action="openGapActor" data-actor-id="{{id}}">{{name}}</button>{{/each}}
+      {{#each gapEncounter.warnings}}<p class="at-migration-notice">{{this}}</p>{{/each}}
       {{/if}}
       {{#if gapBrief}}<p role="status">{{#if gapBrief.reused}}Existing GM brief found.{{else}}GM brief created.{{/if}}
         <button type="button" data-action="openGapBrief" {{#if busy}}disabled{{/if}}>Open GM brief</button>
