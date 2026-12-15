@@ -16,16 +16,21 @@
     {{#if canUseGap}}
     <details {{#if focusGap}}open{{/if}} data-gap-import>
       <summary>Import Adventure (GAP)</summary>
-      <p>Preview a Genesys Adventure Pack and import a selected encounter as a scene, roll sheets and a private GM brief.</p>
+      <p>Preview and install a Genesys Adventure Pack in this world.</p>
       <label>GAP or source ZIP <input type="file" name="gapPackage" accept=".gap,.zip" {{#if busy}}disabled{{/if}}></label>
       <button type="button" class="at-migration-primary" data-action="previewGap" {{#if busy}}disabled{{/if}}>Preview Adventure</button>
       {{#if gapPreview}}
       <h3>{{gapPreview.title}} · {{gapPreview.version}}</h3>
-      <p>{{gapPreview.encounters.length}} encounters. Import the whole adventure to organize them by chapter in Tome. Review maps and roll sheets separately.</p>
+      <p>{{gapPreview.encounters.length}} encounters. Install the adventure’s roll sheets, portraits, tokens, scenes, items and GM references together.</p>
+      <label><input type="checkbox" name="gapInstallMaps" {{#if busy}}disabled{{/if}}> Include scene map images. Foundry stores uploaded images as accessible files.</label>
       <button type="button" class="at-migration-primary" data-action="importGapAdventure" {{#if busy}}disabled{{/if}}>Import Adventure</button>
-      {{#if gapAdventure}}<p role="status">{{gapAdventure.created}} encounters added · {{gapAdventure.reused}} reused.
+      {{#if busy}}<p data-gap-progress role="status">Preparing adventure import…</p>{{/if}}
+      {{#if gapAdventure}}<p role="status"><strong>{{gapAdventure.status}}</strong> · {{gapAdventure.created}} encounters added · {{gapAdventure.reused}} reused · {{gapAdventure.actors}} character sheets · {{gapAdventure.encounterActors}} encounter-specific sheets · {{gapAdventure.portraits}} portraits · {{gapAdventure.tokens}} token images · {{gapAdventure.scenes}} scenes · {{gapAdventure.items}} items · {{gapAdventure.references}} GM references.
         <button type="button" data-action="openGapBrief" {{#if busy}}disabled{{/if}}>Open in Tome</button>
-      </p>{{/if}}
+      </p><p>{{gapAdventure.missingImages}} Actors with no complete image pair · {{gapAdventure.preparation}} scenes need preparation · {{gapAdventure.support}} support records · {{gapAdventure.failures.length}} import issues.</p>
+      {{#each gapAdventure.notes}}<p class="at-migration-notice">{{this}}</p>{{/each}}
+      {{#if gapAdventure.failures.length}}<details><summary>Import issues</summary>{{#each gapAdventure.failures}}<p>{{this}}</p>{{/each}}</details>{{/if}}
+      {{/if}}
       <ul>{{#each gapPreview.chapters}}<li>{{title}} · {{status}}{{#unless included}} (chapter data absent){{/unless}}</li>{{/each}}</ul>
       {{#each gapPreview.warnings}}<p class="at-migration-notice">{{this}}</p>{{/each}}
       {{#each gapPreview.encounters}}

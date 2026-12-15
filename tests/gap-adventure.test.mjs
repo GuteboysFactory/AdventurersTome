@@ -214,3 +214,43 @@ test("large archives and path-keyed checksums are read in slices", async () => {
   assert.ok(Math.max(...lengths) < 70 * 1024);
   await assert.rejects(previewGap(fixture({pathChecksums: true, changed: true}), options), /SHA-256/);
 });
+
+test("one GAP install creates the canonical Actor, encounter group and scene, and resumes without resetting wounds", async () => {
+  const {installGapAdventure} = await import("../scripts/gap-install.mjs");
+  const plan = await previewGap(fixture({withMap: true}), options);
+  const documents = new Map();
+  const env = {
+    digest, canWrite: () => true, initializeScene() {}, validateActor() {},
+    get: (type, id) => documents.get(type + "." + id),
+    async folder(type, name, parent) { return JSON.stringify([type, name, parent]); },
+    async uploadImage() { return {path: "worlds/qa/festival.png", width: 900, height: 800}; },
+    async create(type, data) {
+      const row = {...data, id: data._id, getFlag: (scope, key) => data.flags[scope][key],
+        async setFlag(scope, key, value) { data.flags[scope][key] = value; }};
+      row.pages = new Map();
+      row.createEmbeddedDocuments = async (_type, pages) => pages.map(page => {
+        row.pages.set(page._id, page);
+        page.getFlag = (scope, key) => page.flags[scope][key];
+        return page;
+      });
+      documents.set(type + "." + row.id, row);
+      return row;
+    }
+  };
+  const report = await installGapAdventure(plan, env, {uploadMaps: true});
+  assert.deepEqual(report.failures, []);
+  assert.equal(report.actors, 1);
+  assert.equal(report.encounterActors, 1);
+  assert.equal(report.missingImages, 1);
+  assert.equal(report.scenes, 1);
+  const canonical = [...documents.values()].find(row => row.getFlag("adventurers-tome", "gapDocument")?.key === '["example","example.actor.goblin","actor"]');
+  assert.match(canonical.folder, /Minions/);
+  canonical.system.wounds.value = 3;
+  const count = documents.size;
+  const retry = await installGapAdventure(plan, env, {uploadMaps: true});
+  assert.deepEqual(retry.failures, []);
+  assert.equal(retry.created, 0);
+  assert.equal(documents.size, count);
+  assert.equal(canonical.system.wounds.value, 3);
+  assert.match([...env.get("JournalEntry", report.firstId).pages.values()][0].text.content, /@UUID\[Scene\..+@UUID\[Actor\./);
+});

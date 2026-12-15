@@ -13,7 +13,7 @@ function slug(value) {
 }
 
 export function prepareGapAdversary(source, count) {
-  const role = source.actorType;
+  const role = source.genesysRole ?? source.actorType;
   if (!["minion", "rival", "nemesis"].includes(role)) throw Error("Unsupported Genesys Actor type: " + role);
   const characteristics = Object.fromEntries(CHARACTERISTICS.map(key => [
     key, number(source.characteristics?.[key], 1, 6, key)
@@ -60,7 +60,7 @@ export function prepareGapAdversary(source, count) {
   };
 }
 
-async function destination(env, type, scope) {
+export async function gapDestination(env, type, scope) {
   const key = JSON.stringify(scope);
   const id = (await env.digest(new TextEncoder().encode(key))).slice(0, 16);
   function get() {
@@ -75,7 +75,7 @@ async function destination(env, type, scope) {
     if (!env.canWrite()) throw Error("GM access changed.");
     try {
       return await env.create(type, {...data, _id: id, flags: {[MODULE]: {
-        gapDocument: {key}, access: {visibility: "gm", discovered: false}
+        ...data.flags?.[MODULE], gapDocument: {key}, access: {visibility: "gm", discovered: false}
       }}});
     } catch (error) {
       const match = get();
@@ -91,19 +91,28 @@ export async function materializeGapEncounter(preview, encounterId, choices, env
   if (!source?.scene?.asset) throw Error("This GAP encounter does not have a map to import.");
 
   const scope = [preview.id, encounterId];
-  const sceneDest = await destination(env, "Scene", [preview.id, source.scene.id, "scene"]);
+  const sceneDest = await gapDestination(env, "Scene", [preview.id, source.scene.id, "scene"]);
   const grid = source.scene.grid ?? {};
+  const staged = sceneDest.existing?.getFlag(MODULE, "gapScenePreparation") === true;
+  const background = env.sceneBackground?.(sceneDest.existing) ?? sceneDest.existing?.background?.src;
   let gridSize, distance;
-  if (!sceneDest.existing) {
-    if (!choices.mapApproved) throw Error("Confirm the map is safe for players before uploading it.");
+  if (!sceneDest.existing || staged) {
+    if (!background && !choices.mapApproved) throw Error("Confirm the map is safe for players before uploading it.");
     if (grid.enabled) {
       gridSize = number(choices.gridSize, 50, 400, "grid size in pixels");
       distance = typeof grid.distance === "number" && grid.distance > 0 ? grid.distance : 1;
     }
   }
+  if (sceneDest.existing?.getFlag(MODULE, "gapBulkInstalled") && source.encounter.participants?.length) {
+    const brief = await createGapEncounterBrief(preview, encounterId, {
+      ...env, get: id => env.get("JournalEntry", id), create: data => env.create("JournalEntry", data)
+    });
+    const linked = env.get("JournalEntry", brief.id)?.pages?.find?.(page => page.name === "Encounter documents");
+    if (linked) choices = {...choices, installedActors: [...(linked.text?.content ?? "").matchAll(/@UUID\[Actor\.([a-zA-Z0-9]+)\]/g)].map(([,id]) => env.get("Actor",id)).filter(Boolean)};
+  }
   const plans = [];
   const warnings = [];
-  for (const [index, row] of (source.encounter.participants ?? []).entries()) {
+  for (const [index, row] of (choices.installedActors?.length ? [] : source.encounter.participants ?? []).entries()) {
     if (row.optional && !choices.includeOptional) continue;
     const actor = source.actors.get(row.actorId);
     if (!actor?.actorType) {
@@ -116,7 +125,7 @@ export async function materializeGapEncounter(preview, encounterId, choices, env
     for (let copy = 0; copy < (group ? 1 : quantity); copy++) {
       plans.push({
         data: prepareGapAdversary(actor, group ? quantity : 1),
-        destination: await destination(env, "Actor", [...scope, row.actorId, index, copy])
+        destination: await gapDestination(env, "Actor", [...scope, row.actorId, index, copy])
       });
     }
   }
@@ -124,7 +133,10 @@ export async function materializeGapEncounter(preview, encounterId, choices, env
   for (const plan of plans) if (!plan.destination.existing) env.validateActor(plan.data);
 
   let scene = sceneDest.existing;
-  if (!scene) {
+  if (staged && background) {
+    if (grid.enabled) await scene.update({grid: {type: 1, size: gridSize, distance, units: grid.units ?? ""}});
+    await scene.setFlag(MODULE, "gapScenePreparation", false);
+  } else if (!scene || staged) {
     const map = await source.readMap();
     if (!env.canWrite()) throw Error("GM access changed.");
     const {path, width, height} = await env.uploadMap(map);
@@ -133,10 +145,15 @@ export async function materializeGapEncounter(preview, encounterId, choices, env
       active: false, navigation: false, ownership: {default: 0},
       grid: grid.enabled ? {type: 1, size: gridSize, distance, units: grid.units ?? ""} : {type: 0}
     };
-    env.initializeScene(data);
-    scene = await sceneDest.create(data);
+    if (staged) {
+      await env.repairSceneBackground(scene, data);
+      await scene.setFlag(MODULE, "gapScenePreparation", false);
+    } else {
+      env.initializeScene(data);
+      scene = await sceneDest.create(data);
+    }
   }
-  const actors = [];
+  const actors = (choices.installedActors ?? []).map(({id, name}) => ({id, name}));
   for (const plan of plans) {
     const actor = await plan.destination.create(plan.data);
     actors.push({id: actor.id, name: actor.name});
@@ -145,7 +162,7 @@ export async function materializeGapEncounter(preview, encounterId, choices, env
     ...env, get: id => env.get("JournalEntry", id), create: data => env.create("JournalEntry", data)
   });
   const journal = env.get("JournalEntry", brief.id);
-  const linksDest = await destination({
+  const linksDest = await gapDestination({
     ...env, get: (_type, id) => journal.pages.get(id), create: async (_type, data) =>
       (await journal.createEmbeddedDocuments("JournalEntryPage", [data], {keepId: true}))[0]
   }, "JournalEntryPage", [...scope, "references"]);

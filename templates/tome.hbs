@@ -957,6 +957,9 @@
             {{#each encounters}}
             <button type="button" class="at-adventure-entry" aria-current="{{selected}}" data-action="selectAdventureEncounter" data-journal-id="{{id}}">{{name}}</button>
             {{/each}}
+            {{#if references.length}}<details><summary>Chapter references</summary>
+              {{#each references}}<button type="button" class="at-adventure-entry" data-action="selectAdventureEncounter" data-journal-id="{{id}}">{{name}}</button>{{/each}}
+            </details>{{/if}}
             {{#if sideTracks.length}}<h3>Side tracks</h3>{{/if}}
             {{#each sideTracks}}
             <button type="button" class="at-adventure-entry at-adventure-side-track" aria-current="{{selected}}" data-action="selectAdventureEncounter" data-journal-id="{{id}}"><i class="fa-solid fa-code-branch" aria-hidden="true"></i> {{name}}</button>
@@ -964,6 +967,9 @@
             <button type="button" class="at-inline-link" data-action="createAdventureSideTrack" data-adventure-id="{{../id}}" data-chapter-id="{{id}}"><i class="fa-solid fa-plus" aria-hidden="true"></i> Add side track</button>
           </details>
           {{/each}}
+          {{#if references.length}}<details><summary>Adventure references</summary>
+            {{#each references}}<button type="button" class="at-adventure-entry" data-action="selectAdventureEncounter" data-journal-id="{{id}}">{{name}}</button>{{/each}}
+          </details>{{/if}}
         </section>
         {{else}}
         <p class="at-empty">Import a GAP to browse its chapters and encounters here.</p>
@@ -980,13 +986,18 @@
             {{#each actors}}<button type="button" class="at-secondary" data-action="openAdventureDocument" data-journal-id="{{../id}}" data-document-id="{{id}}" data-document-type="Actor"><i class="fa-solid fa-id-card" aria-hidden="true"></i> {{name}}</button>{{/each}}
           </div>{{/if}}
         </header>
+        {{#if referenceText}}<pre class="at-adventure-reference-text">{{referenceText}}</pre>{{/if}}
         {{#each sections}}
         <section class="at-adventure-block">
           <h3>{{title}}</h3>
           {{#each items}}<p>{{this}}</p>{{/each}}
         </section>
         {{/each}}
-        {{#unless sideTrack}}{{#unless scene}}<button type="button" class="at-inline-link" data-action="openMigration" data-transfer-adventure="true">Prepare scene and roll sheets</button>{{/unless}}{{/unless}}
+        {{#if journals.length}}<section class="at-adventure-block"><h3>Related adventure material</h3>
+          {{#each journals}}<button type="button" class="at-secondary" data-action="selectAdventureEncounter" data-journal-id="{{id}}">{{name}}</button>{{/each}}
+        </section>{{/if}}
+        {{#each items}}<button type="button" class="at-secondary" data-action="openAdventureDocument" data-journal-id="{{../id}}" data-document-id="{{id}}" data-document-type="Item">{{name}}</button>{{/each}}
+        {{#unless reference}}{{#unless sideTrack}}{{#unless scene}}<button type="button" class="at-inline-link" data-action="openMigration" data-transfer-adventure="true">Open adventure import</button>{{/unless}}{{/unless}}{{/unless}}
       </article>
       {{/with}}
     </section>

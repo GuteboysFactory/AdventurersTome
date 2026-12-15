@@ -217,3 +217,9 @@
 .at-layout-tiny .at-adventures, .at-layout-narrow .at-adventures {
   grid-template-columns: minmax(0, 1fr) !important;
 }
+
+.at-adventure-reference-text {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font: inherit;
+}

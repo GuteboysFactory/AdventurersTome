@@ -37,15 +37,17 @@ function briefContent(journal, Parser) {
 }
 
 function documentLinks(journal, game) {
-  const content = journal.pages.find(page => page.name === "Encounter documents")?.text?.content ?? "";
-  const matches = [...content.matchAll(/@UUID\[(Scene|Actor)\.([a-zA-Z0-9]+)\]/g)];
+  const content = journal.pages.find(page => ["Encounter documents", "Adventure reference"].includes(page.name))?.text?.content ?? "";
+  const matches = [...content.matchAll(/@UUID\[(Scene|Actor|JournalEntry|Item)\.([a-zA-Z0-9]+)\]/g)];
   const linked = new Map();
   for (const [uuid, type, id] of matches) {
-    const document = (type === "Scene" ? game.scenes : game.actors).get(id);
+    const document = {Scene: game.scenes, Actor: game.actors, JournalEntry: game.journal, Item: game.items}[type]?.get(id);
+    if (type === "JournalEntry" && !sourceKey(document) && !document?.getFlag?.(ID, "gapReference")) continue;
     if (document) linked.set(uuid, {type, id, name: document.name, img: document.thumb || document.img || ""});
   }
   const links = [...linked.values()];
-  return {scene: links.find(link => link.type === "Scene"), actors: links.filter(link => link.type === "Actor")};
+  return {scene: links.find(link => link.type === "Scene"), actors: links.filter(link => link.type === "Actor"),
+    journals: links.filter(link => link.type === "JournalEntry"), items: links.filter(link => link.type === "Item")};
 }
 
 export function readAdventureWorkspace(game, selectedId, Parser) {
@@ -81,6 +83,22 @@ export function readAdventureWorkspace(game, selectedId, Parser) {
     });
   }
 
+  for (const journal of game.journal.contents) {
+    const marker = journal.getFlag(ID, "gapReference");
+    const group = groups.get(marker?.packageId);
+    const content = journal.pages.find(page => page.name === "Adventure reference")?.text?.content;
+    if (!group || !content) continue;
+    const template = !Parser && document.createElement("template");
+    if (template) template.innerHTML = content;
+    const body = template?.content ?? new Parser().parseFromString(content, "text/html").body;
+    const chapter = group.chapters.get(marker.chapterId);
+    const container = chapter ?? group;
+    container.references ??= [];
+    container.references.push({id: journal.id, name: journal.name});
+    records.set(journal.id, {id: journal.id, name: journal.name, title: group.title, chapter: chapter?.title,
+      reference: true, referenceText: body.querySelector("pre")?.textContent ?? ""});
+  }
+
   const adventures = [...groups.values()].sort((a, b) => a.title.localeCompare(b.title)).map(group => ({
     ...group, chapters: [...group.chapters.values()].map(chapter => ({
       ...chapter, encounters: chapter.encounters.sort((a, b) => a.order - b.order || a.name.localeCompare(b.name))
@@ -96,9 +114,10 @@ export function readAdventureWorkspace(game, selectedId, Parser) {
 export function openAdventureDocument(game, journalId, type, id) {
   if (!canUseAdventures(game)) return false;
   const journal = game.journal.get(journalId);
-  if (!sourceKey(journal)) return false;
+  if (!sourceKey(journal) && !journal?.getFlag?.(ID, "gapReference")) return false;
   const links = documentLinks(journal, game);
   if (type === "Scene" && links.scene?.id === id) return game.scenes.get(id)?.view();
   if (type === "Actor" && links.actors.some(actor => actor.id === id)) return game.actors.get(id)?.sheet?.render(true);
+  if (type === "Item" && links.items.some(item => item.id === id)) return game.items.get(id)?.sheet?.render(true);
   return false;
 }

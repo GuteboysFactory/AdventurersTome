@@ -235,16 +235,73 @@ import './migration-portraits.js';
       gm();
       if (game.system.id !== "genesys-vtt" || this.busy || !this.gapPreview) return;
       this.gapAdventure = null;
+      const uploadMaps = this.element.querySelector('[name="gapInstallMaps"]')?.checked === true;
       return this.run(async signal => {
-        const {importGapAdventure} = await import("./gap-preview.mjs");
-        this.gapAdventure = await importGapAdventure(this.gapPreview, {
-          canWrite: () => !signal.aborted && game.user?.isGM && game.system.id === "genesys-vtt",
-          digest: AdventurersTomeMigrationCore.digest,
-          get: id => game.journal.get(id),
-          create: data => getDocumentClass("JournalEntry").create(data, {keepId: true}),
-          progress: (done, total) => this.progress({message: "Importing adventure encounters " + done + " / " + total})
-        });
+        const {installGapAdventure} = await import("./gap-install.mjs");
+        this.gapAdventure = await installGapAdventure(this.gapPreview, this.gapInstallEnv(signal), {uploadMaps});
       });
+    }
+
+    gapInstallEnv(signal) {
+      const worldId = game.world.id;
+      const digest = AdventurersTomeMigrationCore.digest;
+      const v14 = Number(game.release.generation) >= 14;
+      const packageId = digest(new TextEncoder().encode("gap:" + this.gapPreview.id));
+      const canWrite = () => !signal.aborted && game.user?.isGM && game.world.id === worldId && game.system.id === "genesys-vtt";
+      return {canWrite, digest,
+        get: (type, id) => ({Scene: game.scenes, Actor: game.actors, Item: game.items, JournalEntry: game.journal})[type]?.get(id),
+        create: (type, data) => getDocumentClass(type).create(data, {keepId: true, adventurersTomeIdentityChecked: true}),
+        async folder(type, name, parent) {
+          const existing = game.folders.find(row => row.type === type && row.name === name && (row.folder?.id ?? null) === parent);
+          if (existing) return existing.id;
+          if (!canWrite()) throw Error("GM access changed.");
+          return (await getDocumentClass("Folder").create({type, name, folder: parent})).id;
+        },
+        sceneBackground: scene => v14 ? scene?.initialLevel?.background?.src : scene?.background?.src,
+        initializeScene(data) {
+          if (v14) AdventurersTomeMigrationImport.initializeSceneLevel(data, foundry.utils.randomID());
+        },
+        async repairSceneBackground(scene, data) {
+          if (!canWrite()) throw Error("GM access changed.");
+          const {width, height, background, grid} = data;
+          if (v14) {
+            const level = scene.initialLevel;
+            if (!level) throw Error("Scene has no initial level.");
+            await scene.update({width, height, grid});
+            await level.update({'background.src': background.src});
+          } else await scene.update({width, height, background, grid});
+        },
+        validateActor(data) {
+          const ActorModel = CONFIG.Actor.dataModels.character;
+          if (!ActorModel) throw Error("The Genesys Actor schema is unavailable.");
+          new ActorModel(data.system, {strict: true});
+          for (const item of data.items) new CONFIG.Item.dataModels[item.type](item.system, {strict: true});
+        },
+        async uploadImage(path, bytes) {
+          let width, height;
+          if (path.startsWith("assets/maps/")) {
+            const url = URL.createObjectURL(new Blob([bytes]));
+            try {
+              const image = new Image();
+              await new Promise((resolve, reject) => {
+                image.onload = resolve;
+                image.onerror = () => reject(Error("The map image could not be decoded."));
+                image.src = url;
+              });
+              width = image.naturalWidth;
+              height = image.naturalHeight;
+            } finally { URL.revokeObjectURL(url); }
+          }
+          const sha256 = await digest(bytes);
+          const uploads = await restoreMedia({assets: [{source: path, packagePath: path, sha256}],
+            files: new Map([[path, bytes]]), packageId: await packageId, signal});
+          return {path: uploads[path], width, height};
+        },
+        progress: message => {
+          const progress = this.element?.querySelector("[data-gap-progress]");
+          if (progress) progress.textContent = message;
+        }
+      };
     }
 
     async importGapBrief(encounterId) {
@@ -265,7 +322,6 @@ import './migration-portraits.js';
     async importGapEncounter(button) {
       gm();
       if (game.system.id !== "genesys-vtt" || this.busy || !this.gapPreview) return;
-      const worldId = game.world.id;
       const panel = button.closest("[data-gap-encounter]");
       const choices = {
         gridSize: Number(panel.querySelector('[name="gapGridSize"]').value),
@@ -276,33 +332,9 @@ import './migration-portraits.js';
       this.gapBrief = null;
       return this.run(async signal => {
         const {materializeGapEncounter} = await import("./gap-materialize.mjs");
+        const env = this.gapInstallEnv(signal);
         this.gapEncounter = await materializeGapEncounter(this.gapPreview, button.dataset.encounterId, choices, {
-          canWrite: () => !signal.aborted && game.user?.isGM && game.world.id === worldId && game.system.id === "genesys-vtt",
-          digest: AdventurersTomeMigrationCore.digest,
-          get: (type, id) => ({Scene: game.scenes, Actor: game.actors, JournalEntry: game.journal})[type]?.get(id),
-          create: (type, data) => getDocumentClass(type).create(data, {keepId: true}),
-          initializeScene: data => {
-            if (Number(game.release.generation) >= 14) AdventurersTomeMigrationImport.initializeSceneLevel(data, foundry.utils.randomID());
-          },
-          validateActor(data) {
-            const ActorModel = CONFIG.Actor.dataModels.character;
-            const WeaponModel = CONFIG.Item.dataModels.weapon;
-            if (!ActorModel || (data.items.length && !WeaponModel)) throw Error("The Genesys Actor or weapon schema is unavailable.");
-            new ActorModel(data.system, {strict: true});
-            for (const item of data.items) new WeaponModel(item.system, {strict: true});
-          },
-          uploadMap: async ({path, bytes}) => {
-            const bitmap = await createImageBitmap(new Blob([bytes]));
-            const {width, height} = bitmap;
-            bitmap.close();
-            const sha256 = await AdventurersTomeMigrationCore.digest(bytes);
-            const packageId = await AdventurersTomeMigrationCore.digest(new TextEncoder().encode("gap:" + this.gapPreview.id));
-            const uploads = await restoreMedia({
-              assets: [{source: path, packagePath: path, sha256}], files: new Map([[path, bytes]]),
-              packageId, signal, progress: row => this.progress(row)
-            });
-            return {path: uploads[path], width, height};
-          }
+          ...env, uploadMap: ({path, bytes}) => env.uploadImage(path, bytes)
         });
         this.gapBrief = this.gapEncounter.brief;
       });

@@ -212,8 +212,32 @@ export async function previewGap(file, {systemId, digest, signal} = {}) {
       };
     })
   };
-  reviewedSources.set(preview, {scenes, actors, encounters, read});
+  reviewedSources.set(preview, {scenes, actors, encounters, read, async readResources() {
+    const resources = [];
+    for (const path of files.keys()) {
+      const group = /^(items|journals|quests|clues|handouts|rules|tables)\//.exec(path)?.[1];
+      if (!group) continue;
+      if (group === "journals" && /\.md$/i.test(path)) {
+        const content = decoder.decode(await read(path, MAX_JSON));
+        const title = /^#\s+(.+)$/m.exec(content)?.[1] ?? path;
+        const matchingChapters = adventure.chapters.filter(chapter => title.includes(chapter.title));
+        resources.push({group, id: path, title, content, chapterId: matchingChapters.length === 1 ? matchingChapters[0].id : ""});
+      } else if (path.endsWith(".json")) {
+        const data = await json(path);
+        const rows = Array.isArray(data) ? data : Array.isArray(data?.records) ? data.records : [data];
+        for (const row of rows) {
+          if (!text(row?.id)) throw Error("Missing GAP resource ID: " + path);
+          resources.push({...row, group});
+        }
+      }
+    }
+    return resources;
+  }});
   return preview;
+}
+
+export function getGapAdventureSource(preview) {
+  return reviewedSources.get(preview);
 }
 
 export function getGapEncounterSource(preview, encounterId) {
@@ -227,7 +251,7 @@ export function getGapEncounterSource(preview, encounterId) {
   }};
 }
 
-function escapeHtml(value) {
+export function escapeGapHtml(value) {
   return String(value ?? "").replace(/[&<>"']/g, char => ({
     "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"
   })[char]);
@@ -252,9 +276,9 @@ export async function createGapEncounterBrief(preview, encounterId, env) {
   }
 
   const section = (title, items) => items.length
-    ? "<h2>" + title + "</h2><ul>" + items.map(item => "<li>" + escapeHtml(item) + "</li>").join("") + "</ul>" : "";
+    ? "<h2>" + title + "</h2><ul>" + items.map(item => "<li>" + escapeGapHtml(item) + "</li>").join("") + "</ul>" : "";
   const content = [
-    "<p>" + escapeHtml(preview.title) + "</p>",
+    "<p>" + escapeGapHtml(preview.title) + "</p>",
     section("Scene", [encounter.scene, encounter.map, encounter.needsCalibration ? "The map grid needs calibration." : null].filter(Boolean)),
     section("Participants", encounter.participants.map(row =>
       [row.quantity == null ? row.name : row.quantity + " × " + row.name, row.grouping, row.optional ? "Optional" : null].filter(Boolean).join(" · "))),
@@ -300,6 +324,7 @@ export async function importGapAdventure(preview, env) {
   for (const encounter of preview.encounters) {
     const result = await createGapEncounterBrief(preview, encounter.id, env);
     firstId ??= result.id;
+    await env.linkEncounter?.(encounter, result.id);
     if (result.reused) reused++;
     else created++;
     env.progress?.(created + reused, preview.encounters.length);
