@@ -5,6 +5,7 @@ import fs from 'node:fs';
 import * as learningScope from '../../scripts/analysis-learning-scope.mjs';
 import * as digestPool from '../../scripts/index-digest-pool.mjs';
 import * as playerCharacters from '../../scripts/player-character-core.mjs';
+import * as gapWorkspace from '../../scripts/gap-workspace.mjs';
 const create=vm.createContext;
 vm.createContext=function(sandbox={},...args){
  const defaults={assertEnabled(){},flags:d=>d,get modules(){return sandbox.game?.modules;},get settings(){return sandbox.game?.settings;},get socket(){return sandbox.game?.socket;}};
@@ -23,7 +24,7 @@ vm.runInContext=function(code,context,...args){
    run.call(this,'{'+platform+'\nObject.assign(globalThis,{'+names+'});}',context);
    return '';
   }
-  const exports=({'analysis-learning-scope.mjs':learningScope,'index-digest-pool.mjs':digestPool,'player-character-core.mjs':playerCharacters})[file];
+  const exports=({'analysis-learning-scope.mjs':learningScope,'index-digest-pool.mjs':digestPool,'player-character-core.mjs':playerCharacters,'gap-workspace.mjs':gapWorkspace})[file];
   if(!exports)return line;
   for(const name of names.split(',').map(s=>s.trim()))context[name]=exports[name];
   return '';
