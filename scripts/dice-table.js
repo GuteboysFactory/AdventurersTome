@@ -4,7 +4,7 @@ import {MESH_DICE} from "./dice-table-meshes.mjs";
 import {installDicePool, registerDicePool} from "./dice-table-pool.mjs";
 import {builtInDiceVoice, contactAudio, initializeDiceAudio, latestDiceVoicePlayback, previewDiceVoice, primeVoices} from "./dice-table-audio.mjs";
 import {DAGGERHEART_ID, daggerheartDiceKind, daggerheartDicePreset} from "./dice-table-daggerheart.mjs";
-import {GENESYS_ID, genesysDicePreset, genesysFaceLabels, readGenesysDice} from "./dice-table-genesys.mjs";
+import {GENESYS_ID, genesysDicePreset, genesysFaceLabels, readGenesysDice, renderGenesysSymbols} from "./dice-table-genesys.mjs";
 
 const ID = "adventurers-tome";
 const active = new Map();
@@ -78,7 +78,8 @@ function messageDice(message, timing) {
 }
 
 function stamp(count, sceneId) {
-  return {...createTiming(serverNow(), count, foundry.utils.randomID(), sceneId), issuedAt: Date.now()};
+  const extraRollTime = game.system.id === GENESYS_ID ? 1000 : 0;
+  return {...createTiming(serverNow(), count, foundry.utils.randomID(), sceneId, extraRollTime), issuedAt: Date.now()};
 }
 
 function prepareChatStage(rollOrDice, {whisper = [], blind = false, sceneId = canvas?.scene?.id ?? null} = {}) {
@@ -115,8 +116,9 @@ function createNativeStage(message, _data, _options, userId) {
 }
 
 function decorateCard(html, dice, prefs, timing) {
-  const content = [...html.querySelectorAll("[data-at-dice-stage]")]
-    .find(section => section.dataset.atDiceStage === timing.key) ?? html.querySelector(".message-content");
+  const stageSection = [...html.querySelectorAll("[data-at-dice-stage]")]
+    .find(section => section.dataset.atDiceStage === timing.key);
+  const content = stageSection ?? html.querySelector(".message-content");
   if (!content || content.querySelector(":scope > .at-dice-roll-preview")) return null;
   const rollElements = [...content.childNodes];
   const native = document.createElement("div");
@@ -125,6 +127,8 @@ function decorateCard(html, dice, prefs, timing) {
   native.append(...rollElements);
   const progress = document.createElement("div");
   progress.className = "at-dice-roll-preview";
+  const genesysChat = game.system.id === GENESYS_ID;
+  if (genesysChat) progress.dataset.atGenesysChat = "";
   const status = document.createElement("span");
   status.setAttribute("role", "status");
   status.textContent = translate("Rolling");
@@ -135,22 +139,29 @@ function decorateCard(html, dice, prefs, timing) {
     const design = dieDesign(die, prefs, preset);
     tile.className = "at-dice-roll-face";
     tile.dataset.rolling = "";
+    if (genesysChat) tile.setAttribute("role", "img");
     tile.setAttribute("aria-label", translate("Rolling"));
     tile.style.setProperty("--at-die-color", design.color);
     tile.style.setProperty("--at-dice-ink", design.ink);
     progress.append(tile);
-    return {tile, label: design.label, role: preset.role};
+    return {tile, label: design.label, role: preset.role, symbolSet: design.symbolSet};
   });
   content.append(progress, native);
   let last = 0;
   return {
     show(count) {
       for (let i = last; i < count; i++) {
-        const {tile, label, role} = tiles[i];
+        const {tile, label, role, symbolSet} = tiles[i];
         delete tile.dataset.rolling;
         tile.toggleAttribute("data-discarded", dice[i].discarded);
-        tile.removeAttribute("aria-label");
-        tile.textContent = role ? `${role} ${label || translate("Genesys.Blank")}` : label;
+        if (genesysChat && symbolSet === GENESYS_ID) {
+          if (label) renderGenesysSymbols(tile, label);
+          tile.setAttribute("aria-label", role + " " + (label || translate("Genesys.Blank")));
+        } else {
+          tile.textContent = !genesysChat && role ? role + " " + label : label;
+          if (genesysChat) tile.setAttribute("aria-label", label);
+          else tile.removeAttribute("aria-label");
+        }
       }
       last = count;
     },
@@ -174,6 +185,8 @@ function scheduleStep(state) {
     return;
   }
   const count = enabled() ? state.timing.ends.filter(end => now >= end).length : state.dice.length;
+  // Paint newly settled dice before showing their matching faces in chat.
+  if (count > state.revealed) state.view?.render(now);
   for (const card of state.cards) card.show(count);
   for (let i = state.revealed; i < count; i++) {
     Hooks.callAll("adventurersTomeDieSettled", message, {key: state.timing.key, index: i, die: state.dice[i]});

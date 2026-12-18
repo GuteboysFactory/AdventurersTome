@@ -470,3 +470,14 @@ test("every D6 model and material supports both marking styles", () => {
   assert.equal(dieDesign(die, {d6Model: "classic"}).markings, "pips");
   assert.equal(dieDesign(die, {d6Model: "precision"}).markings, "numbers");
 });
+
+test("an extra second of rolling delays every reveal without changing the launch or reveal spacing", () => {
+  const count = 40;
+  const normal = createTiming(1000, count, "default", "scene");
+  const extended = createTiming(1000, count, "longer", "scene", 1000);
+  assert.equal(extended.start, normal.start);
+  assert.deepEqual(extended.ends, normal.ends.map(end => end + 1000));
+  assert.ok(activeTiming(extended, count, 1000));
+  const trajectories = buildTrajectories({width: 1000, height: 600, size: 46, obstacles: [], timing: extended, seed: "long-roll"});
+  assert.equal(trajectories.dice.at(-1).end, extended.ends.at(-1) - extended.start);
+});

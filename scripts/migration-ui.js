@@ -250,6 +250,7 @@ import './migration-portraits.js';
       const canWrite = () => !signal.aborted && game.user?.isGM && game.world.id === worldId && game.system.id === "genesys-vtt";
       return {canWrite, digest,
         get: (type, id) => ({Scene: game.scenes, Actor: game.actors, Item: game.items, JournalEntry: game.journal})[type]?.get(id),
+        list: type => ({Scene: game.scenes, Actor: game.actors, Item: game.items, JournalEntry: game.journal})[type]?.contents,
         create: (type, data) => getDocumentClass(type).create(data, {keepId: true, adventurersTomeIdentityChecked: true}),
         async folder(type, name, parent) {
           const existing = game.folders.find(row => row.type === type && row.name === name && (row.folder?.id ?? null) === parent);
@@ -310,11 +311,11 @@ import './migration-portraits.js';
       this.gapBrief = null;
       return this.run(async signal => {
         const {createGapEncounterBrief} = await import("./gap-preview.mjs");
+        const env = this.gapInstallEnv(signal);
+        const folder = await env.folder("JournalEntry", this.gapPreview.title, null);
         this.gapBrief = await createGapEncounterBrief(this.gapPreview, encounterId, {
-          canWrite: () => !signal.aborted && game.user?.isGM && game.system.id === "genesys-vtt",
-          digest: AdventurersTomeMigrationCore.digest,
-          get: id => game.journal.get(id),
-          create: data => getDocumentClass("JournalEntry").create(data, {keepId: true})
+          ...env, get: id => env.get("JournalEntry", id),
+          create: data => env.create("JournalEntry", {...data, folder})
         });
       });
     }
@@ -334,7 +335,12 @@ import './migration-portraits.js';
         const {materializeGapEncounter} = await import("./gap-materialize.mjs");
         const env = this.gapInstallEnv(signal);
         this.gapEncounter = await materializeGapEncounter(this.gapPreview, button.dataset.encounterId, choices, {
-          ...env, uploadMap: ({path, bytes}) => env.uploadImage(path, bytes)
+          ...env, uploadMap: ({path, bytes}) => env.uploadImage(path, bytes),
+          create: async (type, data) => {
+            const root = await env.folder(type, this.gapPreview.title, null);
+            const folder = type === "Actor" ? await env.folder(type, "Encounter groups", root) : root;
+            return env.create(type, {...data, folder});
+          }
         });
         this.gapBrief = this.gapEncounter.brief;
       });

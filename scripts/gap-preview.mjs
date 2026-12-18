@@ -272,6 +272,7 @@ export async function createGapEncounterBrief(preview, encounterId, env) {
     if (Object.entries(marker).some(([field, value]) => previous[field] !== value)) {
       await existing.setFlag?.("adventurers-tome", "gapEncounter", {...previous, ...marker});
     }
+    await env.organize?.(existing);
     return {id: existing.id, reused: true};
   }
 
@@ -299,7 +300,10 @@ export async function createGapEncounterBrief(preview, encounterId, env) {
     return {id: journal.id, reused: false};
   } catch (error) {
     const journal = env.get(_id);
-    if (journal?.getFlag("adventurers-tome", "gapEncounter")?.key === key) return {id: journal.id, reused: true};
+    if (journal?.getFlag("adventurers-tome", "gapEncounter")?.key === key) {
+      await env.organize?.(journal);
+      return {id: journal.id, reused: true};
+    }
     throw error;
   }
 }
@@ -316,6 +320,7 @@ export async function importGapAdventure(preview, env) {
   if (existing) {
     if (existing.getFlag("adventurers-tome", "gapAdventure")?.id !== preview.id) throw Error("The adventure's destination ID is already in use.");
     await existing.setFlag("adventurers-tome", "gapAdventure", marker);
+    await env.organize?.(existing);
   } else {
     await env.create({_id, name: preview.title, ownership: {default: 0},
       flags: {"adventurers-tome": {gapAdventure: marker, access: {visibility: "gm", discovered: false}}}});

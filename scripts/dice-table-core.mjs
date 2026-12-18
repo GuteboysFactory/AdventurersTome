@@ -3,7 +3,7 @@ import {MESH_DICE} from "./dice-table-meshes.mjs";
 export const DICE_FLAG = "diceTableV1";
 export const MAX_DICE = 40;
 const LEAD = 420;
-const MAX_STAGE_TIME = 3400;
+const MAX_STAGE_TIME = 3600;
 export const DICE_MATERIALS = Object.freeze({
   steel: {label: "Steel", color: "#343b45", ink: "#f8e7c8"},
   bone: {label: "Bone", color: "#d8bd91", ink: "#382412"},
@@ -50,10 +50,10 @@ export function diceFromRolls(rolls, classifyTerm = () => undefined) {
     })))));
 }
 
-export function createTiming(now, count, key, sceneId = null) {
+export function createTiming(now, count, key, sceneId = null, extraRollTime = 0) {
   const start = Math.round(now + LEAD);
   const spacing = Math.min(380, 1600 / Math.max(1, count - 1));
-  return {key, sceneId, start, ends: Array.from({length: count}, (_, i) => start + Math.round(960 + spacing * i))};
+  return {key, sceneId, start, ends: Array.from({length: count}, (_, i) => start + Math.round(960 + extraRollTime + spacing * i))};
 }
 
 export function activeTiming(timing, count, now) {
@@ -95,7 +95,7 @@ export function dieDesign(die, preferences = {}, preset = {}) {
     ? preferences.d6Markings : model === "classic" ? "pips" : "numbers";
   return {
     material, label,
-    ...(faceLabels ? {faceLabels} : {}),
+    ...(faceLabels ? {faceLabels, symbolSet: preset.symbolSet} : {}),
     color: playerTint ? preferences.color : color,
     ink: !preset.lockInk && COLORS.test(preferences.ink) ? preferences.ink : lettering,
     shape: die.faces === 6 ? "cube" : MESH_DICE.includes(die.faces) ? `d${die.faces}` : "badge",

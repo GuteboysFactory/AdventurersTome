@@ -3,8 +3,14 @@ const MODULE_ID = "adventurers-tome";
 const DOCK_ID = "adventurers-tome-gm-dock";
 const POSITION_SETTING = "gmDockPosition";
 const PIN_SETTING = "gmDockPinnedContext";
+const GENESYS_FOLD_SETTING = "genesysDockFolded";
+const GENESYS_ACTIONS_ID = "at-gmd-genesys-actions";
 
 let dock = null;
+let genesysDock = null;
+let genesysDockObserver;
+let genesysDockResize;
+let genesysDockFrame;
 let panel = "";
 let lastFoundryUuid = "";
 let refreshTimer = null;
@@ -244,6 +250,7 @@ async function handleDeletedContext(document) {
 }
 
 function removeStandaloneDock() {
+  observeGenesysDock(null);
   document.getElementById(DOCK_ID)?.remove();
   dock = null;
   panel = "";
@@ -541,8 +548,7 @@ function barHtml(ctx) {
     .map((x) => action(x.id, x.icon || "fa-wand-magic-sparkles", x.title || x.id, 0, x.disabled === true))
     .join("");
 
-  return `<div class="at-gmd-bar">
-    <button type="button" class="at-gmd-grip" data-gmd-drag title="Drag GM Dock. Right-click to reset."><i class="fa-solid fa-grip-lines"></i></button>
+  const buttons = `
     <button type="button" class="at-gmd-context" data-gmd-action="context" title="${esc(labelFor(ctx.documentName) + ": " + ctx.name)}">
       <i class="fa-solid ${iconFor(ctx.documentName)}"></i>
       <span><small>${esc(labelFor(ctx.documentName))}</small><strong>${esc(ctx.name)}</strong></span>
@@ -556,8 +562,13 @@ function barHtml(ctx) {
     ${action("recent","fa-clock-rotate-left","Recent GM navigation",recentRows().length)}
     ${custom}
     <i class="at-gmd-spacer"></i>
-    ${action("tome","fa-book-open","Open Adventurer's Tome")}
-  </div><div class="at-gmd-panel-host" data-gmd-panel-host></div>`;
+    ${action("tome","fa-book-open","Open Adventurer's Tome")}`;
+
+  const controls = genesysDock
+    ? `<button type="button" class="at-gmd-fold" data-gmd-fold aria-controls="${GENESYS_ACTIONS_ID}"><i class="fa-solid" aria-hidden="true"></i></button>
+       <div id="${GENESYS_ACTIONS_ID}" class="at-gmd-genesys-actions">${buttons}</div>`
+    : `<button type="button" class="at-gmd-grip" data-gmd-drag title="Drag GM Dock. Right-click to reset."><i class="fa-solid fa-grip-lines"></i></button>${buttons}`;
+  return `<div class="at-gmd-bar">${controls}</div><div class="at-gmd-panel-host" data-gmd-panel-host></div>`;
 }
 
 function quickCaptureHtml(ctx) {
@@ -594,8 +605,95 @@ function savedPosition() {
   return value && Number.isFinite(Number(value.left)) && Number.isFinite(Number(value.top)) ? value : defaultPosition();
 }
 
+function currentGenesysDock() {
+  if (game.system?.id !== "genesys-vtt") return null;
+  const element = game.genesysGmDock?.get?.();
+  // The earlier Genesys launcher returns an application instead of the floating toolbar.
+  return element?.isConnected && element.classList?.contains("dock20") ? element : null;
+}
+
+function observeGenesysDock(element) {
+  if (genesysDock === element) return;
+  genesysDockObserver?.disconnect();
+  genesysDockResize?.disconnect();
+  if (genesysDockFrame) cancelAnimationFrame(genesysDockFrame);
+  genesysDockFrame = null;
+  genesysDock = element;
+  if (!element) return;
+
+  const place = () => {
+    if (genesysDockFrame) return;
+    genesysDockFrame = requestAnimationFrame(() => {
+      genesysDockFrame = null;
+      positionDock();
+    });
+  };
+  genesysDockObserver = new MutationObserver(changes => {
+    if (changes.some(change => change.target !== element || change.attributeName === "class")) syncGenesysTheme();
+    place();
+  });
+  genesysDockObserver.observe(element, {attributes:true, attributeFilter:["style","class"]});
+  const themeAttributes = ["class","style","data-theme","data-genesys-actor-theme"];
+  for (const root of [document.documentElement, document.body]) {
+    genesysDockObserver.observe(root, {attributes:true, attributeFilter:themeAttributes});
+  }
+  genesysDockResize = new ResizeObserver(place);
+  genesysDockResize.observe(element);
+}
+
+function syncGenesysTheme() {
+  const button = genesysDock?.querySelector("button:not(:hover)");
+  if (!dock || !button) return;
+  const barStyle = getComputedStyle(genesysDock);
+  const buttonStyle = getComputedStyle(button);
+  const icon = button.querySelector("i");
+  const palette = {
+    "bar-color":barStyle.backgroundColor, "bar-image":barStyle.backgroundImage,
+    "bar-border":barStyle.borderTopColor, "button-color":buttonStyle.backgroundColor,
+    "button-image":buttonStyle.backgroundImage, "button-border":buttonStyle.borderTopColor,
+    text:buttonStyle.color, icon:icon ? getComputedStyle(icon).color : buttonStyle.color
+  };
+  for (const [key,value] of Object.entries(palette)) dock.style.setProperty(`--at-gmd-theme-${key}`,value);
+}
+
+function syncGenesysFold() {
+  const folded = globalThis.ATTestAI.settings.get(MODULE_ID,GENESYS_FOLD_SETTING);
+  const toggle = dock.querySelector("[data-gmd-fold]");
+  const actions = dock.querySelector(".at-gmd-genesys-actions");
+  const label = folded ? "Expand Tome tools" : "Collapse Tome tools";
+  toggle.title = label;
+  toggle.setAttribute("aria-label",label);
+  toggle.setAttribute("aria-expanded",String(!folded));
+  toggle.firstElementChild.className = `fa-solid fa-angles-${folded ? "right" : "left"}`;
+  actions.inert = folded;
+  dock.classList.toggle("at-gmd-folded",folded);
+}
+
+function positionGenesysDock() {
+  const host = genesysDock.getBoundingClientRect();
+  const tools = dock.querySelector(".at-gmd-genesys-actions");
+  const toggle = dock.querySelector("[data-gmd-fold]");
+  if (!tools || !toggle) return;
+  const expandedWidth = tools.scrollWidth + toggle.offsetWidth + 18;
+  const side = host.right + 4 + expandedWidth <= window.innerWidth - 8;
+  const height = dock.offsetHeight;
+  const left = clamp(side ? host.right + 4 : host.left,8,window.innerWidth - Math.min(expandedWidth,window.innerWidth - 16) - 8);
+  const alternateTop = host.bottom + height + 12 <= window.innerHeight ? host.bottom + 4 : host.top - height - 4;
+  const top = clamp(side ? host.top + (host.height - height) / 2 : alternateTop,8,window.innerHeight - height - 8);
+  dock.style.left = `${Math.round(left)}px`;
+  dock.style.top = `${Math.round(top)}px`;
+  dock.style.setProperty("--at-gmd-panel-offset",`${Math.min(0,window.innerWidth - 8 - Math.min(430,window.innerWidth - 20) - left)}px`);
+  const above = top >= window.innerHeight - top - height;
+  dock.classList.toggle("at-gmd-panel-below",!above);
+  dock.style.setProperty("--at-gmd-panel-height",`${Math.max(0,(above ? top : window.innerHeight - top - height) - 16)}px`);
+}
+
 function positionDock(pos=savedPosition()) {
   if (!dock) return;
+  if (genesysDock) {
+    positionGenesysDock();
+    return;
+  }
   const rect = dock.getBoundingClientRect();
   const next = {
     left: clamp(pos.left,8,window.innerWidth-Math.max(rect.width,320)-8),
@@ -723,6 +821,7 @@ function refreshDock() {
     return;
   }
 
+  observeGenesysDock(currentGenesysDock());
   dock = document.getElementById(DOCK_ID);
   if (!dock) {
     dock=document.createElement("aside");
@@ -731,6 +830,19 @@ function refreshDock() {
     dock.setAttribute("aria-label","Adventurer's Tome GM Dock");
     document.body.appendChild(dock);
     dock.addEventListener("click",(event)=>{
+      if (event.target.closest("[data-gmd-fold]") && game.user?.isGM && genesysDock) {
+        const folded = !globalThis.ATTestAI.settings.get(MODULE_ID,GENESYS_FOLD_SETTING);
+        globalThis.ATTestAI.settings.set(MODULE_ID,GENESYS_FOLD_SETTING,folded).then(()=>{
+          if (!dock || !genesysDock) return;
+          if (folded) {
+            panel = "";
+            renderPanel();
+          }
+          syncGenesysFold();
+          positionDock();
+        }).catch((error)=>ui.notifications.error(error.message));
+        return;
+      }
       const button=event.target.closest("[data-gmd-action]");
       if (!button || button.disabled) return;
       event.preventDefault();
@@ -738,8 +850,13 @@ function refreshDock() {
     });
   }
   const ctx=currentContext();
+  dock.classList.toggle("at-gmd-genesys",Boolean(genesysDock));
   dock.innerHTML=barHtml(ctx);
-  bindGrip();
+  if (genesysDock) {
+    syncGenesysTheme();
+    syncGenesysFold();
+  }
+  else bindGrip();
   positionDock(savedPosition());
   renderPanel(ctx);
 }
@@ -883,6 +1000,7 @@ function gmDockApi() {
 Hooks.once("init",()=>{
   globalThis.ATTestAI.settings.register(MODULE_ID,POSITION_SETTING,{scope:"user",config:false,type:String,default:""});
   globalThis.ATTestAI.settings.register(MODULE_ID,PIN_SETTING,{scope:"user",config:false,type:String,default:""});
+  globalThis.ATTestAI.settings.register(MODULE_ID,GENESYS_FOLD_SETTING,{scope:"user",config:false,type:Boolean,default:false});
 });
 
 Hooks.once("ready",()=>{
@@ -911,6 +1029,8 @@ Hooks.on("guteboysFactoryGmDockHostReady",()=>{
 
 Hooks.on("adventurersTomeAdapterRegistered",scheduleAdapterDockSync);
 Hooks.on("adventurersTomeAdapterUnregistered",scheduleAdapterDockSync);
+Hooks.on("genesysGmDockResync",()=>{ if (game.system?.id === "genesys-vtt") scheduleRefresh(false); });
+Hooks.on("updateUser",user=>{ if (game.system?.id === "genesys-vtt" && user.id === game.user?.id) scheduleRefresh(false); });
 
 Hooks.on("renderApplicationV2",(app)=>captureFoundryContext(app));
 Hooks.on("renderActorSheet",(app)=>captureFoundryContext(app));

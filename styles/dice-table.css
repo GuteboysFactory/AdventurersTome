@@ -224,6 +224,36 @@
 .at-dice-die[data-symbols][data-shape="d8"] .at-dice-face {
   font-size: calc(var(--at-die-size) * .23);
 }
+.at-genesys-die-symbols {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--at-genesys-mark-gap, .12em);
+  filter: drop-shadow(0 1px 0 #0009);
+}
+.at-genesys-die-symbol {
+  display: block;
+  flex: none;
+  width: var(--at-genesys-mark, 1em);
+  aspect-ratio: 1;
+  background: currentColor;
+  mask-image: url("../assets/dice/genesys-symbols.png");
+  mask-repeat: no-repeat;
+}
+.at-dice-die[data-genesys-symbols] { --at-genesys-mark-gap: calc(var(--at-die-size) * .045); }
+.at-dice-die[data-genesys-symbols][data-shape="cube"] { --at-genesys-mark: calc(var(--at-die-size) * .48); }
+.at-dice-die[data-genesys-symbols][data-shape="cube"] [data-multiple] { --at-genesys-mark: calc(var(--at-die-size) * .30); }
+.at-dice-die[data-genesys-symbols][data-shape="d8"] { --at-genesys-mark: calc(var(--at-die-size) * .28); }
+.at-dice-die[data-genesys-symbols][data-shape="d8"] [data-multiple] {
+  --at-genesys-mark: calc(var(--at-die-size) * .175);
+  --at-genesys-mark-gap: calc(var(--at-die-size) * .033);
+}
+.at-dice-die[data-genesys-symbols][data-shape="d12"] { --at-genesys-mark: calc(var(--at-die-size) * .285); }
+.at-dice-die[data-genesys-symbols][data-shape="d12"] [data-multiple] {
+  --at-genesys-mark: calc(var(--at-die-size) * .155);
+  --at-genesys-mark-gap: calc(var(--at-die-size) * .03);
+}
+.at-dice-roll-face:has(.at-genesys-die-symbols) { display: inline-flex; gap: .28em; }
 .at-dice-coin-rim { filter: brightness(.83); }
 .at-dice-die[data-fantasy] {
   --at-die-detail: color-mix(in srgb, var(--at-die-color), var(--at-die-ink) 48%);
@@ -252,8 +282,48 @@
   border-radius: .2rem;
   font-weight: 700;
 }
+.at-dice-roll-preview[data-at-genesys-chat] {
+  gap: var(--at-dice-chat-gap, .35rem);
+}
+.at-dice-roll-preview[data-at-genesys-chat] > [role="status"] {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+.at-dice-roll-preview[data-at-genesys-chat] .at-dice-roll-face {
+  --at-die-slot: var(--at-dice-chat-size, 1.65rem);
+  display: inline-grid;
+  position: relative;
+  box-sizing: border-box;
+  flex: 0 0 var(--at-die-slot);
+  inline-size: var(--at-die-slot);
+  block-size: var(--at-die-slot);
+  min-inline-size: 0;
+  min-block-size: 0;
+  padding: 0;
+  overflow: hidden;
+  border-color: var(--at-dice-chat-border, #a47f50);
+  --at-genesys-mark: var(--at-dice-chat-symbol-size, 1em);
+}
 .at-dice-roll-face[data-rolling]::before { content: "⚄"; animation: at-dice-chat-spin .55s linear infinite; }
+.at-dice-roll-preview[data-at-genesys-chat] .at-dice-roll-face [data-multiple] {
+  --at-genesys-mark: min(var(--at-dice-chat-symbol-size, 1em), calc(var(--at-die-slot) * .39));
+  --at-genesys-mark-gap: calc(var(--at-die-slot) * .035);
+}
+.at-dice-roll-preview[data-at-genesys-chat] .at-dice-roll-face[data-rolling]::before {
+  content: "";
+  position: absolute;
+  inset: -35%;
+  background: conic-gradient(from 25deg, #0006, #fff5, #fff0 40%, #0008 62%, #0006);
+  animation: at-dice-chat-spin .55s linear infinite;
+}
 .at-dice-roll-face[data-discarded] { opacity: .56; text-decoration: line-through; }
 .at-dice-result-pending { display: none !important; }
 @keyframes at-dice-chat-spin { to { transform: rotate(1turn); } }
-@media (prefers-reduced-motion: reduce) { .at-dice-roll-face[data-rolling]::before { animation: none; } }
+@media (prefers-reduced-motion: reduce) {
+  .at-dice-roll-face[data-rolling]::before,
+  .at-dice-roll-preview[data-at-genesys-chat] .at-dice-roll-face[data-rolling]::before { animation: none; }
+}

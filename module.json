@@ -2,7 +2,7 @@
   "id": "adventurers-tome",
   "title": "Adventurer’s Tome",
   "description": "Campaign workspace with local Swedish and English analysis, campaign memory, world knowledge and responsive browsing.",
-  "version": "2.1.34-qa.5",
+  "version": "2.1.34-qa.13",
   "authors": [
     {
       "name": "Per"
@@ -79,6 +79,7 @@
     "scripts/universal-backend-folder-parity.js",
     "scripts/world-index-header-polish.js",
     "scripts/world-system-adapter-genesys-registry.js",
+    "scripts/genesys-adversaries.mjs",
     "scripts/universal-campaign-discovery.js",
     "scripts/universal-entity-reconciliation.js",
     "scripts/semantic-contact-projection.js",
@@ -230,6 +231,6 @@
   "scripts": [
     "vendor/compromise-14.17.0.js"
   ],
-  "manifest": "https://github.com/GuteboysFactory/AdventurersTome/releases/download/2.1.34-qa.5/module.json",
-  "download": "https://github.com/GuteboysFactory/AdventurersTome/releases/download/2.1.34-qa.5/adventurers-tome.zip"
+  "manifest": "https://github.com/GuteboysFactory/AdventurersTome/releases/download/2.1.34-qa.13/module.json",
+  "download": "https://github.com/GuteboysFactory/AdventurersTome/releases/download/2.1.34-qa.13/adventurers-tome.zip"
 }

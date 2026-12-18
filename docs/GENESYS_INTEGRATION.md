@@ -31,6 +31,17 @@ Locate the active module through `game.modules.get("adventurers-tome")?.api`. Su
 
 Capability discovery is local and is not authorization. Token Builder checks edit access on open. The dice capability reflects client preferences, synchronized reveal and competing visualizers. The existing parser already handles public native Genesys chat cards. A native card and an explicit stage must be posted as one roll, never as two messages. `prepareChatStage` accepts evaluated rolls or descriptors `{ kind, value, faces }`, returns timing or `null`, and does not roll dice. Whisper and blind rolls retain Foundry's native chat behavior. Profile navigation checks document access.
 
+### Optional chat styling
+
+For an explicit stage in a Genesys chat card, set these CSS custom properties on the element marked with `data-at-dice-stage` or on one of its ancestors. Defaults match Tome’s existing chat preview. Tome still supplies the die artwork, type colours, reveal order and map animation.
+
+| Property | Applies to | Default |
+| --- | --- | --- |
+| `--at-dice-chat-size` | Fixed width and height of a chat die | `1.65rem` |
+| `--at-dice-chat-gap` | Spacing between chat dice | `.35rem` |
+| `--at-dice-chat-border` | Chat die border colour | `#a47f50` |
+| `--at-dice-chat-symbol-size` | Size of a Genesys chat symbol | `1em` |
+
 ## Compatibility tests
 
 Test on Foundry 13.351 and 14.371 with GM, Actor owner and unrelated player. Compare Tome on and off, missing provider, denied relations, two targets with the same name, an unlinked relation, relinking and revocation. Verify that only authorized clients receive row data, including portraits and history, and that native Genesys controls still work independently.
@@ -43,3 +54,9 @@ In a Genesys VTT world, open **Tome → Import & Export → Import Adventure (GA
 For an encounter with a map, enter the grid size and confirm the map image is suitable for players before upload. **Import Encounter** creates an inactive scene, Genesys adversary sheets with weapons, and document links on the private GM brief. Foundry stores uploaded images as accessible media files. GM guidance remains in the private journal. The GM places tokens manually and activates the scene when ready. Optional participants are included only when selected. A named participant without a stat block stays listed in the brief, with an import warning.
 
 Use **Goblin Raid – Initial Assault** as the joint integration fixture. It creates one Actor for the three-member Goblin Raider group. An imported weapon's numerical damage is used as its fixed value. The importer reuses its own scene, Actors, and journal by package identity on retry or reimport, preserving GM edits.
+
+## Adversary Forge
+
+The active GM can open Adversary Library from **Campaign Tools → NPCs, Contacts & Items** or the Actors directory. In Genesys VTT worlds, Tome uses the system's v1 Forge service for templates and actor creation. Dropping a supported portrait on the active token layer opens the placement workflow at that point. Hold Shift to use the scene import workflow.
+
+Check availability through the Genesys adapter's adversaryForge capability. The GenesysAdversaries API also exposes canOpen and openLibrary. Its handlesCanvasDrop getter tells the provider when Tome is handling canvas drops. With Tome unavailable, Genesys handles its own library and drops.

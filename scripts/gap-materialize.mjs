@@ -13,7 +13,7 @@ function slug(value) {
 }
 
 export function prepareGapAdversary(source, count) {
-  const role = source.genesysRole ?? source.actorType;
+  const role = String(source.genesysRole ?? source.actorType ?? source.role ?? "").toLowerCase();
   if (!["minion", "rival", "nemesis"].includes(role)) throw Error("Unsupported Genesys Actor type: " + role);
   const characteristics = Object.fromEntries(CHARACTERISTICS.map(key => [
     key, number(source.characteristics?.[key], 1, 6, key)

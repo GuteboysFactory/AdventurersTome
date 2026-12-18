@@ -110,7 +110,7 @@ function atSdkiPcHtml(actor) {
 }
 
 function atSdkiIsGroupPc(actor) {
-  if (actor?.documentName !== "Actor") return false;
+  if (game.system?.id === "genesys-vtt" || actor?.documentName !== "Actor") return false;
   if (globalThis.ATTestAI.flags(actor).getFlag?.(ATSDKI_ID, "groupMember") === true) return true;
   const profile = atSdkiPcProfile(actor);
   return Boolean(profile.title || profile.subtitle || profile.summary || profile.biography || profile.motto || profile.heroImage);

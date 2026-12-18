@@ -14,7 +14,7 @@ const encounter = {
 };
 const bytes = value => Buffer.from(JSON.stringify(value));
 
-function fixture({prefix = "", changed = false, withMap = false, pathChecksums = false, padding = 0} = {}) {
+function fixture({prefix = "", changed = false, withMap = false, pathChecksums = false, padding = 0, withSupport = false} = {}) {
   const files = {
     "adventure.json": bytes({id: "example", chapters: [{id: "example.chapter", title: "Chapter one"}]}),
     "actors/goblin.json": bytes({
@@ -28,6 +28,12 @@ function fixture({prefix = "", changed = false, withMap = false, pathChecksums =
       ...(withMap ? {asset: "assets/maps/festival.png"} : {}), grid: {enabled: true, calibration: "required"}}),
     "encounters/raid.json": bytes(encounter)
   };
+  if (withSupport) {
+    files["actors/support.json"] = bytes([
+      {id: "example.npc.host", name: "The Innkeeper", recordKind: "support", folderCategory: "npc", role: "Host"},
+      {id: "example.npc.goblin", name: "Goblin Raider", recordKind: "support", folderCategory: "npc", linkedActorId: "example.actor.goblin"}
+    ]);
+  }
   if (withMap) files["assets/maps/festival.png"] = Buffer.from("map bytes");
   const checksums = Object.entries(files).map(([path, data]) => ({path, bytes: data.length, sha256: digest(data)}));
   files["checksums.json"] = bytes({algorithm: "sha256", files: pathChecksums ?
@@ -217,20 +223,25 @@ test("large archives and path-keyed checksums are read in slices", async () => {
 
 test("one GAP install creates the canonical Actor, encounter group and scene, and resumes without resetting wounds", async () => {
   const {installGapAdventure} = await import("../scripts/gap-install.mjs");
-  const plan = await previewGap(fixture({withMap: true}), options);
-  const documents = new Map();
+  const plan = await previewGap(fixture({withMap: true, withSupport: true}), options);
+  const documents = new Map(), folders = new Map();
   const env = {
     digest, canWrite: () => true, initializeScene() {}, validateActor() {},
     get: (type, id) => documents.get(type + "." + id),
-    async folder(type, name, parent) { return JSON.stringify([type, name, parent]); },
+    async folder(type, name, parent) {
+      const id = JSON.stringify([type, name, parent]);
+      folders.set(id, {id, name, folder: folders.get(parent)});
+      return id;
+    },
     async uploadImage() { return {path: "worlds/qa/festival.png", width: 900, height: 800}; },
     async create(type, data) {
       const row = {...data, id: data._id, getFlag: (scope, key) => data.flags[scope][key],
-        async setFlag(scope, key, value) { data.flags[scope][key] = value; }};
+        async setFlag(scope, key, value) { data.flags[scope][key] = value; }, async update(patch) { Object.assign(this, patch); }};
       row.pages = new Map();
       row.createEmbeddedDocuments = async (_type, pages) => pages.map(page => {
         row.pages.set(page._id, page);
         page.getFlag = (scope, key) => page.flags[scope][key];
+        page.update = async patch => { page.text.content = patch["text.content"]; };
         return page;
       });
       documents.set(type + "." + row.id, row);
@@ -239,17 +250,27 @@ test("one GAP install creates the canonical Actor, encounter group and scene, an
   };
   const report = await installGapAdventure(plan, env, {uploadMaps: true});
   assert.deepEqual(report.failures, []);
-  assert.equal(report.actors, 1);
+  assert.equal(report.actors, 2);
+  assert.equal(report.npcProfiles, 1);
+  assert.equal([...documents.values()].filter(row => row.getFlag("adventurers-tome", "gapNpcProfile")).length, 1);
+  assert.ok([...folders.values()].some(folder => folder.name === "Nemeses" && folder.folder?.name === "Monsters"));
   assert.equal(report.encounterActors, 1);
-  assert.equal(report.missingImages, 1);
+  assert.equal(report.missingImages, 2);
   assert.equal(report.scenes, 1);
   const canonical = [...documents.values()].find(row => row.getFlag("adventurers-tome", "gapDocument")?.key === '["example","example.actor.goblin","actor"]');
   assert.match(canonical.folder, /Minions/);
   canonical.system.wounds.value = 3;
+  canonical.folder = null;
+  const journal = env.get("JournalEntry", report.firstId);
+  const root = journal.folder;
+  journal.folder = null;
   const count = documents.size;
   const retry = await installGapAdventure(plan, env, {uploadMaps: true});
   assert.deepEqual(retry.failures, []);
   assert.equal(retry.created, 0);
+  assert.equal(retry.movedDocuments, 2);
+  assert.equal(journal.folder, root);
+  assert.match(canonical.folder, /Minions/);
   assert.equal(documents.size, count);
   assert.equal(canonical.system.wounds.value, 3);
   assert.match([...env.get("JournalEntry", report.firstId).pages.values()][0].text.content, /@UUID\[Scene\..+@UUID\[Actor\./);

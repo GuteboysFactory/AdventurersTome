@@ -27,6 +27,52 @@
 @media(max-width:900px){.at-gmd-context{max-width:170px}.at-gmd-context strong{max-width:120px}.at-gm-dock button{padding-inline:6px}}
 @media(max-width:650px){.at-gmd-context>span{display:none}.at-gmd-context{width:34px;padding:0;justify-content:center}.at-gmd-divider{margin-inline:1px}.at-gmd-row{grid-template-columns:1fr}}
 
+.at-gmd-genesys .at-gmd-bar {
+  align-items:center;
+  padding:4px;
+  gap:4px;
+  border:3px double var(--at-gmd-theme-bar-border,#b38a51);
+  border-radius:3px;
+  background-color:var(--at-gmd-theme-bar-color,#26180e);
+  background-image:var(--at-gmd-theme-bar-image,none);
+}
+.at-gmd-genesys-actions {
+  display:flex;
+  align-items:center;
+  gap:2px;
+  min-width:0;
+  overflow:auto;
+}
+.at-gmd-genesys-actions > * { flex:none; }
+.at-gmd-genesys.at-gmd-folded .at-gmd-genesys-actions {
+  width:0;
+  overflow:hidden;
+  visibility:hidden;
+}
+.at-gmd-genesys.at-gmd-folded .at-gmd-bar { gap:0; }
+.at-gmd-genesys .at-gmd-fold {
+  flex:none;
+  min-width:26px;
+  padding-inline:4px;
+}
+.at-gmd-genesys .at-gmd-bar button {
+  border:1px solid var(--at-gmd-theme-button-border,#a87d45);
+  border-radius:2px;
+  background-color:var(--at-gmd-theme-button-color,#332316);
+  background-image:var(--at-gmd-theme-button-image,none);
+  color:var(--at-gmd-theme-text,#ffe2a5);
+}
+.at-gmd-genesys .at-gmd-bar button:is(:hover,:focus-visible):not(:disabled) {
+  border-color:currentColor;
+  filter:brightness(1.18);
+  box-shadow:none;
+}
+.at-gmd-genesys .at-gmd-bar button i { color:var(--at-gmd-theme-icon,#f2c573); }
+.at-gmd-genesys .at-gmd-context :is(small,strong) { color:inherit; }
+.at-gmd-genesys .at-gmd-panel-host { left:var(--at-gmd-panel-offset,0); }
+.at-gmd-genesys .at-gmd-panel { max-height:var(--at-gmd-panel-height); overflow:auto; }
+.at-gmd-genesys.at-gmd-panel-below .at-gmd-panel-host { top:calc(100% + 8px); bottom:auto; }
+
 .at-gmd-hosted-capture{border-bottom:1px solid rgba(197,160,96,.16);background:rgba(0,0,0,.06)}
 .at-gmd-hosted-capture-toggle{display:grid!important;grid-template-columns:22px minmax(0,1fr) 20px!important;align-items:center!important;gap:8px!important;width:100%!important;min-height:42px!important;margin:0!important;padding:8px 10px!important;border:0!important;border-radius:0!important;color:#d8b56f!important;background:transparent!important;box-shadow:none!important;text-align:left!important}
 .at-gmd-hosted-capture-toggle:hover,.at-gmd-hosted-capture-toggle:focus-visible{background:rgba(197,160,96,.06)!important;outline:none}

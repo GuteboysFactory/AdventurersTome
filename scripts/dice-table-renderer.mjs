@@ -1,5 +1,6 @@
 import {buildTrajectories, dieDesign, resolveDiceTokenVoice} from "./dice-table-core.mjs";
 import {primeDiceReaction} from "./dice-table-audio.mjs";
+import {GENESYS_ID, renderGenesysSymbols} from "./dice-table-genesys.mjs";
 import {diceMeshParts, layoutDiceMesh} from "./dice-table-meshes.mjs";
 import {paintFrameImpact} from "./token-frame-effects.mjs";
 import {placedTokenFrameArt} from "./token-art.mjs";
@@ -77,7 +78,7 @@ const PIP_CELLS = [[], [5], [1, 9], [1, 5, 9], [1, 3, 7, 9], [1, 3, 5, 7, 9], [1
 // The middle row in the artwork is slightly shorter. Sample inside each tile.
 const FANTASY_ATLAS_ROWS = ["2%", "49%", "97%"];
 
-function appendDiceMeshes(model, parts, size) {
+function appendDiceMeshes(model, parts, size, genesys) {
   const pair = parts.length === 2;
   const pieceSize = pair ? size * .74 : size;
   const cssNumber = value => Number(value.toFixed(5));
@@ -97,6 +98,7 @@ function appendDiceMeshes(model, parts, size) {
       face.style.clipPath = `polygon(${polygon.map(point => point.map(value => `${cssNumber(value / pieceSize * 100 + 50)}%`).join(" ")).join(",")})`;
       const light = Math.max(0, Math.min(1, .8 * basis[2][2] - .24 * basis[2][0] - .42 * basis[2][1]));
       face.style.setProperty("--at-face-light", `${Math.round((1 - light) * 40)}%`);
+      if (genesys) renderGenesysSymbols(face, label);
       if (result) face.dataset.resultFace = "";
       mesh.append(face);
     }
@@ -110,6 +112,8 @@ function makeDie(die, design, size) {
   shell.dataset.material = design.material;
   shell.dataset.shape = design.shape;
   if (design.faceLabels) shell.dataset.symbols = "";
+  const genesys = design.symbolSet === GENESYS_ID;
+  if (genesys) shell.dataset.genesysSymbols = "";
   if (design.model) shell.dataset.model = design.model;
   if (design.tile !== undefined) {
     shell.dataset.fantasy = design.tint ? "tinted" : "true";
@@ -127,8 +131,10 @@ function makeDie(die, design, size) {
     const labels = design.faceLabels
       ? [die.value, after[0], opposing, after[3], after[1], after[2]].map(value => design.faceLabels[value - 1])
       : [design.label, after[0], printable ? opposing : "", after[3], after[1], after[2]];
-    for (const label of labels) {
+    for (const [index, label] of labels.entries()) {
       const face = element("span", "at-dice-face", String(label));
+      if (genesys) renderGenesysSymbols(face, String(label));
+      if (index === 0) face.dataset.resultFace = "";
       const pips = !design.faceLabels && printable && design.markings === "pips" && /^[1-6]$/.test(label) && PIP_CELLS[Number(label)];
       if (pips?.length) {
         face.textContent = "";
@@ -146,7 +152,7 @@ function makeDie(die, design, size) {
   } else if (design.shape === "badge") {
     model.append(element("span", "at-dice-face at-dice-poly", design.label));
   } else {
-    appendDiceMeshes(model, diceMeshParts(die, design.label, design.faceLabels), size);
+    appendDiceMeshes(model, diceMeshParts(die, design.label, design.faceLabels), size, genesys);
   }
   shell.append(model);
   shadow.style.width = `${size * (design.shape === "d100" ? 1.4 : .82)}px`;
@@ -171,7 +177,7 @@ function paintDie(element, state, elapsed, end, size) {
   element.shadow.style.opacity = String(.57 - lift / size * .62);
   const degree = state.spin * 180 / Math.PI;
   const settle = value => drop === 1 ? value : (((value + 180) % 360 + 360) % 360 - 180) * drop;
-  const tilt = element.shell.dataset.shape === "badge" ? 0 : 1 - drop;
+  const tilt = element.shell.dataset.shape === "badge" || element.shell.hasAttribute("data-genesys-symbols") ? 0 : 1 - drop;
   element.model.style.transform = `rotateZ(${settle(degree * .34)}deg) rotateX(${settle(degree * .73) - 14 * tilt}deg) rotateY(${settle(degree) - 13 * tilt}deg)`;
 }
 

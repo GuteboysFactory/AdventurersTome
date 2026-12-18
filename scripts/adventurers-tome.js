@@ -797,6 +797,7 @@ function canViewInTome(document, user = game.user) {
   if(globalThis.ATTestAI.flags(document)?.getFlag?.(MODULE_ID,'vaultInboxV1'))return false;
   if (globalThis.ATTestAI.flags(document).getFlag?.(MODULE_ID,'chronicleV1') || globalThis.ATTestAI.flags(document.parent)?.getFlag?.(MODULE_ID,'chronicleV1')) return false;
   if (user?.isGM) return true;
+  if (globalThis.ATTestAI.flags(document).getFlag?.(MODULE_ID, "gapWorld") || globalThis.ATTestAI.flags(document.parent)?.getFlag?.(MODULE_ID, "gapWorld")) return false;
   // Group membership shares the public Tome profile using native LIMITED access.
   if(canReadPartyProfile(document,user,{actors:game.actors.contents,users:game.users.contents,legacyIds:getLegacyGroupActorIds()}))return true;
   // Tome renders full campaign content, so require Foundry OBSERVER or better.
@@ -2217,10 +2218,23 @@ function sessionDetailView(sessionView, quests = [], world = [], actors = []) {
   };
 }
 
-/**
- * Normalize Tome-owned profile data stored on an Actor flag.
- * This deliberately contains campaign presentation data only.
- */
+function usesGenesysBackground(actor) {
+  return game.system?.id === "genesys-vtt" && actor.type === "character"
+    && typeof actor.system?.profile?.background === "string";
+}
+
+function saveActorProfile(actor, profile) {
+  if (!usesGenesysBackground(actor)) {
+    return globalThis.ATTestAI.flags(actor).setFlag(MODULE_ID, FLAGS.PROFILE, profile);
+  }
+
+  const { biography, ...tomeProfile } = profile;
+  const changes = { [`flags.${MODULE_ID}.${FLAGS.PROFILE}`]: tomeProfile };
+  if (biography !== undefined) changes["system.profile.background"] = String(biography ?? "").trim();
+  return actor.update(changes);
+}
+
+/** Normalize profile data for Tome's campaign presentation. */
 function getActorProfile(actorOrId) {
   const actor = typeof actorOrId === "string" ? game.actors.get(actorOrId) : actorOrId;
   if (!actor) return null;
@@ -2255,7 +2269,7 @@ function getActorProfile(actorOrId) {
     title: String(profile.title ?? "").trim(),
     subtitle: String(profile.subtitle ?? "").trim(),
     summary: String(profile.summary ?? "").trim(),
-    biography: String(profile.biography ?? "").trim(),
+    biography: String((usesGenesysBackground(actor) ? actor.system.profile.background : profile.biography) ?? "").trim(),
     heroImage: String(profile.heroImage ?? "").trim(),
     motto: String(profile.motto ?? "").trim(),
     firstSessionId: String(profile.firstSessionId ?? "").trim(),
@@ -5914,6 +5928,7 @@ class AdventurersTomeApp extends HandlebarsApplicationMixin(ApplicationV2) {
       const linkedActorInferred = Boolean(linkedActor && !profile.actorId);
       worldProfileView = {
         ...view,
+        gapWorld: Boolean(globalThis.ATTestAI.flags(worldEntry).getFlag(MODULE_ID, "gapWorld")),
         isLocation: view.category === "location",
         intelligence:globalThis.ATTestAI.modules.get(MODULE_ID)?.api?.entityIntelligence?.profile?.(worldEntry.uuid),
         journalId: worldEntry.id,
@@ -7189,8 +7204,10 @@ class AdventurersTomeApp extends HandlebarsApplicationMixin(ApplicationV2) {
     };
     const escape = foundry.utils.escapeHTML;
     const notes = String(form.notes ?? "").trim().split(/\n+/).filter(Boolean).map(note => "<p>" + escape(note) + "</p>").join("");
+    const folder = game.folders.find(row => row.type === "JournalEntry" && row.name === adventure.title && !row.folder)
+      ?? await getDocumentClass("Folder").create({type: "JournalEntry", name: adventure.title});
     const brief = await getDocumentClass("JournalEntry").create({
-      name, ownership: {default: 0},
+      name, folder: folder.id, ownership: {default: 0},
       flags: {[MODULE_ID]: {gapEncounter: marker, access: {visibility: "gm", discovered: false}}},
       pages: [{name: "GM encounter brief", type: "text", text: {format: 1, content: "<p>" + escape(adventure.title) + "</p><h2>GM notes</h2>" + notes}}]
     });
@@ -7982,7 +7999,10 @@ class AdventurersTomeApp extends HandlebarsApplicationMixin(ApplicationV2) {
       relations: publicRelations
     };
 
-    await globalThis.ATTestAI.flags(actor).setFlag(MODULE_ID, FLAGS.PROFILE, profile);
+    if (usesGenesysBackground(actor) && profile.biography === form.elements.profileBiography.defaultValue.trim()) {
+      delete profile.biography;
+    }
+    await saveActorProfile(actor, profile);
     await setPrivateOverlay(actor, { facts: privateFacts, relations: privateRelations });
     ui.notifications.info(`Adventurer's Tome profile saved for ${actor.name}.`);
     this.profileEditing = false;
@@ -9566,7 +9586,7 @@ Hooks.once("ready", async () => {
       if (!actor) throw new Error("Actor not found.");
       const facts = Array.isArray(profile.facts) ? profile.facts : [];
       const relations = Array.isArray(profile.relations) ? profile.relations : [];
-      await globalThis.ATTestAI.flags(actor).setFlag(MODULE_ID, FLAGS.PROFILE, {
+      await saveActorProfile(actor, {
         ...profile,
         facts: facts.filter((fact) => factVisibility(fact?.visibility) !== "gm"),
         relations: relations.filter((relation) => factVisibility(relation?.visibility) !== "gm")

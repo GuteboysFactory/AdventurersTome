@@ -5,6 +5,10 @@ const pcKind=value=>pcKinds.has(String(value||'').toLowerCase().replace(/[\s_-]/
 export function isPlayerCharacter(actor,users=[]) {
   if(!actor||actor.documentName!=='Actor')return false;
   if(users.some(user=>(typeof user.character==='string'?user.character:user.character?.id)===actor.id))return true;
+  // Genesys uses the same Foundry Actor type for PCs and adversaries.
+  if(globalThis.game?.system?.id==='genesys-vtt'&&actor.type==='character'&&actor.system?.role){
+    return actor.system.role==='pc';
+  }
   return pcKind(actor.type)||pcKind(flag(actor,'actorProfile')?.category)||pcKind(flag(actor,'worldProfile')?.category)||pcKind(flag(actor,'type'));
 }
 export function presentationActorUuid(document){

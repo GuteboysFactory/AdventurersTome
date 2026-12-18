@@ -25,9 +25,9 @@
       <label><input type="checkbox" name="gapInstallMaps" {{#if busy}}disabled{{/if}}> Include scene map images. Foundry stores uploaded images as accessible files.</label>
       <button type="button" class="at-migration-primary" data-action="importGapAdventure" {{#if busy}}disabled{{/if}}>Import Adventure</button>
       {{#if busy}}<p data-gap-progress role="status">Preparing adventure import…</p>{{/if}}
-      {{#if gapAdventure}}<p role="status"><strong>{{gapAdventure.status}}</strong> · {{gapAdventure.created}} encounters added · {{gapAdventure.reused}} reused · {{gapAdventure.actors}} character sheets · {{gapAdventure.encounterActors}} encounter-specific sheets · {{gapAdventure.portraits}} portraits · {{gapAdventure.tokens}} token images · {{gapAdventure.scenes}} scenes · {{gapAdventure.items}} items · {{gapAdventure.references}} GM references.
+      {{#if gapAdventure}}<p role="status"><strong>{{gapAdventure.status}}</strong> · {{gapAdventure.created}} encounters added · {{gapAdventure.reused}} reused · {{gapAdventure.actors}} character sheets ({{gapAdventure.npcProfiles}} NPC profiles without package stats) · {{gapAdventure.encounterActors}} encounter-specific sheets · {{gapAdventure.portraits}} portraits · {{gapAdventure.tokens}} token images · {{gapAdventure.scenes}} scenes · {{gapAdventure.items}} items · {{gapAdventure.references}} GM references.
         <button type="button" data-action="openGapBrief" {{#if busy}}disabled{{/if}}>Open in Tome</button>
-      </p><p>{{gapAdventure.missingImages}} Actors with no complete image pair · {{gapAdventure.preparation}} scenes need preparation · {{gapAdventure.support}} support records · {{gapAdventure.failures.length}} import issues.</p>
+      </p><p>{{gapAdventure.worldEntries}} entries in Tome World · {{gapAdventure.missingImages}} Actors with no complete image pair · {{gapAdventure.preparation}} scenes need preparation · {{gapAdventure.support}} support records · {{gapAdventure.movedDocuments}} documents moved into adventure folders · {{gapAdventure.failures.length}} import issues.</p>
       {{#each gapAdventure.notes}}<p class="at-migration-notice">{{this}}</p>{{/each}}
       {{#if gapAdventure.failures.length}}<details><summary>Import issues</summary>{{#each gapAdventure.failures}}<p>{{this}}</p>{{/each}}</details>{{/if}}
       {{/if}}

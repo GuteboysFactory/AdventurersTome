@@ -15,6 +15,35 @@ const symbols = {
   success: "✱", advantage: "▲", triumph: "✪", failure: "✕", threat: "▼", despair: "⊠"
 };
 
+// Bounds of the six symbols in the approved 800 × 379 sprite, excluding its captions.
+const symbolBounds = {
+  success: [145, 11, 283, 149], advantage: [328, 24, 460, 138], triumph: [502, 6, 650, 154],
+  failure: [163, 221, 265, 324], threat: [330, 210, 459, 335], despair: [498, 195, 653, 350]
+};
+const symbolNames = Object.fromEntries(Object.entries(symbols).map(([name, label]) => [label, name]));
+
+export function renderGenesysSymbols(target, label) {
+  const names = label.split(" ").map(mark => symbolNames[mark]);
+  if (names.some(name => !name)) return;
+  const row = target.ownerDocument.createElement("span");
+  row.className = "at-genesys-die-symbols";
+  row.toggleAttribute("data-multiple", names.length > 1);
+  row.setAttribute("aria-hidden", "true");
+  for (const name of names) {
+    const [left, top, right, bottom] = symbolBounds[name];
+    const side = Math.max(right - left + 1, bottom - top + 1) + 4;
+    const x = (left + right + 1 - side) / 2;
+    const y = (top + bottom + 1 - side) / 2;
+    const symbol = target.ownerDocument.createElement("span");
+    symbol.className = "at-genesys-die-symbol";
+    symbol.dataset.symbol = name;
+    symbol.style.maskSize = (800 / side * 100) + "% " + (379 / side * 100) + "%";
+    symbol.style.maskPosition = (x / (800 - side) * 100) + "% " + (y / (379 - side) * 100) + "%";
+    row.append(symbol);
+  }
+  target.replaceChildren(row);
+}
+
 export function genesysFaceLabels(faces) {
   const labels = {};
   for (const [type, style] of Object.entries(diceStyles)) {
@@ -36,7 +65,7 @@ export function genesysFaceLabels(faces) {
 export function genesysDicePreset({kind}, labels) {
   if (!labels || !Object.hasOwn(diceStyles, kind)) return {};
   const {label, color, ink} = diceStyles[kind];
-  return {role: label, color, ink, material: "steel", lockColor: true, lockInk: true, faceLabels: labels[kind]};
+  return {role: label, color, ink, material: "steel", lockColor: true, lockInk: true, symbolSet: GENESYS_ID, faceLabels: labels[kind]};
 }
 
 export function readGenesysDice(content, ownerDocument = globalThis.document) {

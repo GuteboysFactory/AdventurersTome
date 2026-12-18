@@ -262,6 +262,7 @@ const NAV_DEFAULTS=Object.freeze({
 });
 let scenePanel,viewedSceneId,previousSceneId;
 let sceneDockHost;
+let favoriteWrite=Promise.resolve();
 
 function sceneName(scene,options=sceneOptions()){
   return game.user.isGM&&options.gmRealNames?scene.name:scene.navName||scene.name;
@@ -326,13 +327,41 @@ function sceneFavorites(){
   return new Set(game.settings.get(ID,FAVORITES)||[]);
 }
 
+function favoriteButton(favorite,name){
+  const label=favorite?'Remove favorite':'Add favorite';
+  return `<button type="button" data-scene-command="favorite" aria-pressed="${favorite}" title="${label}" aria-label="${label}: ${name}"><i class="${favorite?'fa-solid':'fa-regular'} fa-star" aria-hidden="true"></i></button>`;
+}
+
+function toggleSceneFavorite(id){
+  const write=favoriteWrite.then(()=>{
+    const favorites=sceneFavorites();
+    if(!favorites.delete(id))favorites.add(id);
+    return game.settings.set(ID,FAVORITES,[...favorites]);
+  });
+  favoriteWrite=write.catch(()=>{});
+  return write;
+}
+
+function sceneBackground(scene){
+  if(!scene.levels)return scene.background?.src;
+  const current=globalThis.canvas?.scene?.id===scene.id?canvas.level:null;
+  return (current??scene.initialLevel)?.background?.src;
+}
+
+function openSceneArtwork(scene){
+  const src=sceneBackground(scene);
+  if(!src)return;
+  return new (foundry.applications.apps.ImagePopout)({window:{title:scene.name},src,uuid:scene.uuid}).render({force:true});
+}
+
 function scenePanelRow(scene,favorites,options){
   const favorite=favorites.has(scene.id);
   const name=esc(sceneName(scene,options));
   return `<div class="at-scene-panel-row" data-scene-row="${esc(scene.id)}">
-    <button type="button" data-scene-command="favorite" aria-pressed="${favorite}" title="${favorite?'Remove favorite':'Add favorite'}" aria-label="${favorite?'Remove favorite':'Add favorite'}: ${name}"><i class="${favorite?'fa-solid':'fa-regular'} fa-star" aria-hidden="true"></i></button>
+    ${favoriteButton(favorite,name)}
     <button type="button" data-scene-command="view" title="Open for me: ${name}"><span>${name}</span><small>Open for me</small></button>
-    ${game.user.isGM?`<button type="button" data-scene-command="activate" ${scene.active?'disabled':''} aria-label="Activate for everyone: ${name}">Activate for everyone</button>
+    ${game.user.isGM?`${sceneBackground(scene)?`<button type="button" data-scene-command="artwork" title="Preview background" aria-label="Preview background: ${name}"><i class="fa-solid fa-image" aria-hidden="true"></i></button>`:''}
+      <button type="button" data-scene-command="activate" ${scene.active?'disabled':''} aria-label="Activate for everyone: ${name}">Activate for everyone</button>
       <button type="button" data-scene-command="tools" title="Scene actions" aria-label="Scene actions: ${name}"><i class="fa-solid fa-ellipsis" aria-hidden="true"></i></button>`:''}
   </div>`;
 }
@@ -362,11 +391,8 @@ async function runSceneCommand(command,id){
       if(sceneOptions().closeOnActivate)await scenePanel?.close();
     }
   }
-  if(command==='favorite'){
-    const favorites=sceneFavorites();
-    if(!favorites.delete(id))favorites.add(id);
-    await game.settings.set(ID,FAVORITES,[...favorites]);
-  }
+  if(command==='favorite')return toggleSceneFavorite(id);
+  if(command==='artwork'&&game.user.isGM)return openSceneArtwork(scene);
   if(command==='tools'&&game.user.isGM)return editSceneTools(scene);
 }
 
@@ -378,7 +404,7 @@ async function editSceneTools(scene){
     pick('configure','Configure scene'),pick('access','Player access…'),
     pick('navigation',scene.navigation?'Remove from navigation':'Show in navigation')
   ];
-  if(scene.background?.src)buttons.push(pick('artwork','View background'));
+  if(sceneBackground(scene))buttons.push(pick('artwork','View background'));
   if(globalThis.canvas?.ready&&canvas.scene?.id===scene.id)buttons.push(pick('start','Save current view as start'));
   if(scene.active||scene.isView)buttons.push(pick('pull','Bring connected players here…'));
   buttons.push(pick('cancel','Close'));
@@ -388,9 +414,7 @@ async function editSceneTools(scene){
   if(choice==='configure')return scene.sheet.render({force:true});
   if(choice==='access')return editSceneAccess(scene);
   if(choice==='navigation')return scene.update({navigation:!scene.navigation});
-  if(choice==='artwork'&&scene.background?.src){
-    return new (foundry.applications.apps.ImagePopout)({window:{title:scene.name},src:scene.background.src,uuid:scene.uuid}).render({force:true});
-  }
+  if(choice==='artwork')return openSceneArtwork(scene);
   if(choice==='start'&&globalThis.canvas?.ready&&canvas.scene?.id===scene.id){
     const {x,y}=canvas.stage.pivot,scale=canvas.stage.scale.x;
     if([x,y,scale].every(Number.isFinite))return scene.update({initial:{x:Math.round(x),y:Math.round(y),scale}});
@@ -408,6 +432,7 @@ function refreshScenePanel(){
   if(!root)return;
   const search=root.querySelector('input[type="search"]');
   const list=root.querySelector('[data-scene-list]');
+  root.querySelector('[data-scene-preview]')?.hidePopover();
   const query=search.value.trim().toLocaleLowerCase();
   const openFolders=new Set([...list.querySelectorAll('details[open]')].map(element=>element.dataset.sceneFolder));
   const options=sceneOptions();
@@ -437,6 +462,45 @@ function refreshScenePanel(){
   list.scrollTop=top;
 }
 
+function bindSceneArtworkPreview(root){
+  const preview=root.querySelector('[data-scene-preview]');
+  const image=preview.querySelector('img');
+  const trigger='[data-scene-command="artwork"]';
+  const hide=()=>preview.hidePopover();
+  function show(event){
+    const button=event.target.closest(trigger);
+    if(!button||button.contains(event.relatedTarget)||!game.user.isGM)return;
+    const scene=game.scenes.get(button.closest('[data-scene-row]').dataset.sceneRow);
+    if(!scene)return;
+    const src=sceneBackground(scene);
+    if(!src)return;
+    image.src=/\.(?:webm|mp4|m4v|ogg)(?:$|[?#])/i.test(src)?scene.thumb||'':src;
+    if(!image.getAttribute('src'))return;
+    const {left,right,top,bottom}=button.getBoundingClientRect();
+    const below=window.innerHeight-bottom>=top;
+    preview.style.left=`${Math.max(8,Math.min(left,window.innerWidth-328))}px`;
+    preview.style.top=below?`${bottom+6}px`:'auto';
+    preview.style.bottom=below?'auto':`${window.innerHeight-top+6}px`;
+    preview.style.maxHeight=`${Math.max(0,below?window.innerHeight-bottom-14:top-14)}px`;
+    preview.showPopover();
+  }
+  function leave(event){
+    const button=event.target.closest(trigger);
+    if(button&&!button.contains(event.relatedTarget))hide();
+  }
+  root.addEventListener('pointerover',show);
+  root.addEventListener('focusin',show);
+  root.addEventListener('pointerout',leave);
+  root.addEventListener('focusout',leave);
+  root.addEventListener('scroll',hide,true);
+  root.addEventListener('keydown',event=>{
+    if(event.key==='Escape'&&preview.matches(':popover-open')){
+      event.stopPropagation();
+      hide();
+    }
+  });
+}
+
 async function openScenePanel(){
   if(!game.user?.isGM)return;
   if(scenePanel){
@@ -449,13 +513,15 @@ async function openScenePanel(){
     content:`<section data-tome-scene-panel><div class="at-scene-panel-controls"><label>Find a scene<input type="search" placeholder="Scene name…"></label>
       <button type="button" data-scene-back>Previous scene</button>
       ${game.user.isGM?'<button type="button" data-scene-settings><i class="fa-solid fa-gear" aria-hidden="true"></i> Settings…</button>':''}</div>
-      ${sceneImportControls()}<p data-scene-status></p><p data-scene-combat hidden>Scene list hidden during active combat.</p><div data-scene-list></div></section>`,
+      ${sceneImportControls()}<p data-scene-status></p><p data-scene-combat hidden>Scene list hidden during active combat.</p><div data-scene-list></div>
+      <div data-scene-preview popover="manual" aria-hidden="true"><img alt=""></div></section>`,
     buttons:[{action:'close',label:'Close'}]});
   scenePanel=app;
   let pendingView;
   app.addEventListener('render',()=>{
     const root=app.element.querySelector('[data-tome-scene-panel]');
     bindSceneImportInput(root,createScenesFromImages);
+    bindSceneArtworkPreview(root);
     let busy=false;
     root.querySelector('input[type="search"]').oninput=refreshScenePanel;
     const use=async(command,id)=>{
@@ -645,6 +711,7 @@ function renderSceneDirectory(app,html){
   if(!root)return;
   mountSceneDirectoryImport(root,createScenesFromImages);
   const options=sceneOptions();
+  const favorites=sceneFavorites();
   root.dataset.tomeSceneDensity=options.directoryDensity;
   root.classList.toggle('at-scene-directory-artwork',options.directoryArtwork);
   for(const row of root.querySelectorAll('.directory-item[data-entry-id]')){
@@ -662,13 +729,17 @@ function renderSceneDirectory(app,html){
       },true);
     }
     row.querySelector('[data-tome-scene-indicators]')?.remove();
-    if(!options.directoryIndicators&&!options.quickNavigation)continue;
     const indicators=document.createElement('span');
     indicators.dataset.tomeSceneIndicators='';
+    indicators.innerHTML=favoriteButton(favorites.has(scene.id),esc(scene.name));
+    indicators.querySelector('[data-scene-command="favorite"]').onclick=event=>{
+      event.stopPropagation();
+      if(game.user.isGM&&game.scenes.get(scene.id)===scene)void toggleSceneFavorite(scene.id).catch(fail);
+    };
     if(options.directoryIndicators){
       const players=game.users.contents.filter(user=>!user.isGM&&scene.testUserPermission(user,'LIMITED'));
       const label=scene.active?'Active for everyone':players.length?`Player access: ${players.map(user=>user.name).join(', ')}`:'GM only';
-      indicators.innerHTML=`<i class="fa-solid ${scene.active?'fa-bullseye':players.length?'fa-users':'fa-lock'}" role="img" aria-label="${esc(label)}" title="${esc(label)}"></i>`;
+      indicators.insertAdjacentHTML('beforeend',`<i class="fa-solid ${scene.active?'fa-bullseye':players.length?'fa-users':'fa-lock'}" role="img" aria-label="${esc(label)}" title="${esc(label)}"></i>`);
     }
     if(options.quickNavigation){
       const button=document.createElement('button');
@@ -691,11 +762,23 @@ function renderSceneDirectory(app,html){
 
 Hooks.once('init',()=>{
   registerSceneImportSettings();
+  game.keybindings.register(ID,'openScenes',{
+    name:'Open Tome Scenes',hint:'Open the GM scene browser.',restricted:true,
+    editable:[{key:'KeyM',modifiers:['Alt','Shift']}],
+    onDown:()=>{
+      if(!game.user?.isGM)return false;
+      void openScenePanel().catch(fail);
+      return true;
+    }
+  });
   const setting=(key,name,scope,type,value,options={})=>game.settings.register(ID,key,{name,scope,config:true,type,default:value,...options});
   setting('mapPinStyle','Map pin appearance','world',String,'standard',{choices:{standard:styles.standard,borderless:styles.borderless},onChange:()=>canvas?.notes?.placeables.forEach(applyPinStyle)});
   setting('compactSceneNavigation','Compact scene navigation','client',Boolean,false,{config:false,onChange:()=>ui.nav?.render()});
   game.settings.register(ID,'sceneNavPosition',{scope:'client',config:false,type:Object,default:{}});
-  game.settings.register(ID,FAVORITES,{scope:'user',config:false,type:Array,default:[]});
+  game.settings.register(ID,FAVORITES,{scope:'user',config:false,type:Array,default:[],onChange:()=>{
+    refreshScenePanel();
+    if(game.user.isGM)ui.scenes?.render();
+  }});
   game.settings.register(ID,NAV_OPTIONS,{scope:'world',config:false,type:Object,default:NAV_DEFAULTS,onChange:()=>{
     refreshScenePanel();
     if(game.user.isGM)ui.scenes?.render();

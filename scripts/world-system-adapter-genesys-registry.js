@@ -138,6 +138,7 @@ Hooks.on("adventurersTomeCoreApiReady", api => {
     hasCapability(name) {
       switch (name) {
         case "relationships": return Boolean(atGrRelationshipsProvider());
+        case "adversaryForge": return api.genesysAdversaries?.canOpen() === true;
         case "tokenBuilder":
         case "portrait": return typeof api.tokenBuilder?.open === "function";
         case "diceVisualization": return api.diceTable?.isVisualizationEnabled?.() === true;

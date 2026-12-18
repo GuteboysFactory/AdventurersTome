@@ -277,6 +277,10 @@ export function installSceneDropTarget(create){
   document.addEventListener('dragover',event=>{
     const board=globalThis.canvas?.app?.canvas??globalThis.canvas?.app?.view;
     const overTarget=target?.contains(event.target);
+    if(game.modules?.get(ID)?.api?.genesysAdversaries?.acceptsCanvasDrop(event)){
+      hide();
+      return;
+    }
     if(!canImportScenes()||!globalThis.canvas?.ready||!imageDrag(event.dataTransfer)){
       hide();
       return;
