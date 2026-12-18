@@ -1,5 +1,6 @@
 import {compactPath,pathLength,sliceTravelPath} from './travel-geometry.mjs';
 import {mapPlaceKind,mapPlaceKinds,mapPlaceNameUnknown} from './map-place-labels.mjs';
+import {linkedGapMap} from './gap-workspace.mjs';
 
 const TRAVEL_MODULE = "adventurers-tome";
 const TRAVEL_SETTING = "partyTravelV1";
@@ -837,7 +838,11 @@ function mapSceneActions(point,note) {
 
 function travelLinkedScene(ref) {
   const entry = travelApi()?.resolveEntry(ref);
-  const scene = game.scenes.get(entry?.getFlag(TRAVEL_MODULE, TRAVEL_SCENE_FLAG));
+  const source = game.user.isGM && entry?.getFlag(TRAVEL_MODULE, "gapWorld")
+    ? entry.getFlag(TRAVEL_MODULE, "worldProfile")?.sourceUuid?.match(/^Scene\.([a-zA-Z0-9]+)$/)?.[1] : null;
+  const original = game.scenes.get(entry?.getFlag(TRAVEL_MODULE, TRAVEL_SCENE_FLAG) || source);
+  const linked = linkedGapMap(game, original, entry);
+  const scene = linked && !linked.keepOverview ? linked.scene : original;
   return travelCanOpenScene(scene) ? scene : null;
 }
 

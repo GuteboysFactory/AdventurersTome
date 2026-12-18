@@ -117,21 +117,13 @@ test("a reviewed GM brief escapes markup, stays private and reuses its stable do
   assert.equal(docs.size, 1);
 });
 
-test("full GAP import stages a private map, one three-member Actor, and links on an existing brief", async () => {
+test("encounter import creates a three-member Actor and preserves its map identity without creating a Scene", async () => {
   const plan = await previewGap(fixture({withMap: true}), options);
   const documents = new Map();
-  let uploads = 0;
   let canWrite = true;
   const env = {
-    digest, canWrite: () => canWrite, initializeScene: data => {
-      data.levels = [{background: data.background}];
-    },
+    digest, canWrite: () => canWrite,
     validateActor: data => assert.equal(data.system.role, "minion"),
-    async uploadMap({path}) {
-      assert.equal(path, "assets/maps/festival.png");
-      uploads++;
-      return {path: "worlds/qa/festival.png", width: 1400, height: 900};
-    },
     get: (type, id) => documents.get(type + "." + id),
     async create(type, data) {
       const row = {...data, id: data._id, getFlag: (scope, key) => data.flags[scope][key]};
@@ -150,8 +142,7 @@ test("full GAP import stages a private map, one three-member Actor, and links on
   const brief = await createGapEncounterBrief(plan, encounter.id, {
     ...env, get: id => env.get("JournalEntry", id), create: data => env.create("JournalEntry", data)
   });
-  await assert.rejects(materializeGapEncounter(plan, encounter.id, {gridSize: 110}, env), /Confirm the map/);
-  const first = await materializeGapEncounter(plan, encounter.id, {mapApproved: true, gridSize: 110}, env);
+  const first = await materializeGapEncounter(plan, encounter.id, {}, env);
   assert.equal(first.brief.id, brief.id);
   assert.equal(first.actors.length, 1);
   const actor = env.get("Actor", first.actors[0].id);
@@ -159,18 +150,13 @@ test("full GAP import stages a private map, one three-member Actor, and links on
   assert.equal(actor.system.wounds.threshold, 15);
   assert.equal(actor.items[0].system.damageCharacteristic, "none");
   assert.deepEqual(actor.ownership, {default: 0});
-  const scene = env.get("Scene", first.sceneId);
-  assert.equal(scene.levels[0].background.src, "worlds/qa/festival.png");
-  assert.equal(scene.navigation, false);
-  assert.equal(scene.grid.size, 110);
-  assert.deepEqual(scene.ownership, {default: 0});
   const journal = env.get("JournalEntry", brief.id);
   assert.match([...journal.pages.values()][0].text.content, /@UUID\[Actor\./);
-  assert.match([...journal.pages.values()][0].text.content, /@UUID\[Scene\./);
-  await materializeGapEncounter(plan, encounter.id, {mapApproved: false}, env);
-  assert.equal(documents.size, 3);
+  assert.equal(journal.getFlag("adventurers-tome", "gapEncounter").mapSourceId, "example.scene");
+  assert.doesNotMatch([...journal.pages.values()][0].text.content, /@UUID\[Scene\./);
+  await materializeGapEncounter(plan, encounter.id, {}, env);
+  assert.equal(documents.size, 2);
   assert.equal(journal.pages.size, 1);
-  assert.equal(uploads, 1);
   canWrite = false;
   await assert.rejects(materializeGapEncounter(plan, encounter.id, {}, env), /Only a GM/);
 });
@@ -221,7 +207,7 @@ test("large archives and path-keyed checksums are read in slices", async () => {
   await assert.rejects(previewGap(fixture({pathChecksums: true, changed: true}), options), /SHA-256/);
 });
 
-test("one GAP install creates the canonical Actor, encounter group and scene, and resumes without resetting wounds", async () => {
+test("one GAP install registers maps and creates canonical Actors, and resumes without resetting wounds", async () => {
   const {installGapAdventure} = await import("../scripts/gap-install.mjs");
   const plan = await previewGap(fixture({withMap: true, withSupport: true}), options);
   const documents = new Map(), folders = new Map();
@@ -248,7 +234,7 @@ test("one GAP install creates the canonical Actor, encounter group and scene, an
       return row;
     }
   };
-  const report = await installGapAdventure(plan, env, {uploadMaps: true});
+  const report = await installGapAdventure(plan, env);
   assert.deepEqual(report.failures, []);
   assert.equal(report.actors, 2);
   assert.equal(report.npcProfiles, 1);
@@ -256,7 +242,10 @@ test("one GAP install creates the canonical Actor, encounter group and scene, an
   assert.ok([...folders.values()].some(folder => folder.name === "Nemeses" && folder.folder?.name === "Monsters"));
   assert.equal(report.encounterActors, 1);
   assert.equal(report.missingImages, 2);
-  assert.equal(report.scenes, 1);
+  assert.equal(report.maps, 1);
+  assert.ok(![...documents.keys()].some(key => key.startsWith("Scene.")));
+  const adventure = [...documents.values()].find(doc => doc.getFlag("adventurers-tome", "gapAdventure"));
+  assert.match(adventure.getFlag("adventurers-tome", "gapAdventure").maps[0].targetId, /^[0-9a-f]{16}$/);
   const canonical = [...documents.values()].find(row => row.getFlag("adventurers-tome", "gapDocument")?.key === '["example","example.actor.goblin","actor"]');
   assert.match(canonical.folder, /Minions/);
   canonical.system.wounds.value = 3;
@@ -265,7 +254,7 @@ test("one GAP install creates the canonical Actor, encounter group and scene, an
   const root = journal.folder;
   journal.folder = null;
   const count = documents.size;
-  const retry = await installGapAdventure(plan, env, {uploadMaps: true});
+  const retry = await installGapAdventure(plan, env);
   assert.deepEqual(retry.failures, []);
   assert.equal(retry.created, 0);
   assert.equal(retry.movedDocuments, 2);
@@ -273,5 +262,5 @@ test("one GAP install creates the canonical Actor, encounter group and scene, an
   assert.match(canonical.folder, /Minions/);
   assert.equal(documents.size, count);
   assert.equal(canonical.system.wounds.value, 3);
-  assert.match([...env.get("JournalEntry", report.firstId).pages.values()][0].text.content, /@UUID\[Scene\..+@UUID\[Actor\./);
+  assert.match([...env.get("JournalEntry", report.firstId).pages.values()][0].text.content, /@UUID\[JournalEntry\..+@UUID\[Actor\./);
 });

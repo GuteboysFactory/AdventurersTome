@@ -1,5 +1,40 @@
 const ID = "adventurers-tome";
 
+export function isGapSourceJournal(journal) {
+  return journal?.documentName === "JournalEntry" &&
+    ["gapWorld", "gapReference", "gapAdventure", "gapEncounter", "gapDocument"]
+      .some(flag => Boolean(journal.getFlag(ID, flag)));
+}
+
+export function gapSceneIdentity(scene) {
+  try {
+    const key = JSON.parse(scene?.getFlag?.(ID, "gapDocument")?.key);
+    if (Array.isArray(key) && key.length === 3 && key[2] === "scene") return {packId:key[0], sourceId:key[1]};
+  } catch { /* Older and non-GAP scenes have no package identity. */ }
+  return null;
+}
+
+export function keepGapOverview(scene, binding, recordedType) {
+  if (typeof binding?.keepOverview === "boolean") return binding.keepOverview;
+  const type = recordedType || scene?.getFlag?.(ID, "gapSceneType");
+  if (type && type !== "map-reference") return ["hub", "city", "town", "city-map", "city-overview"].includes(type);
+  return /[.-](?:city|town)(?:[.-]overview)?$/.test(gapSceneIdentity(scene)?.sourceId ?? "");
+}
+
+export function linkedGapMap(game, scene, entry) {
+  if (!canUseAdventures(game)) return null;
+  const identity = gapSceneIdentity(scene);
+  const reference = !scene && entry?.getFlag?.(ID, "gapReference");
+  const packId = identity?.packId ?? reference?.packageId;
+  if (!packId) return null;
+  const journal = game.journal.contents.find(row => row.getFlag(ID, "gapAdventure")?.id === packId);
+  const record = journal?.getFlag(ID, "gapAdventure")?.maps?.find(row => row.id === reference?.mapSourceId);
+  const binding = journal?.getFlag(ID, "gapMapBindings")?.[scene?.id ?? record?.targetId];
+  if (binding?.state !== "geometry-review") return null;
+  const imported = game.scenes.get(binding.sceneId);
+  return imported && {scene: imported, keepOverview: Boolean(scene && keepGapOverview(scene, binding))};
+}
+
 export function canUseAdventures(game) {
   return game?.system?.id === "genesys-vtt" && game.user?.isGM === true;
 }
@@ -46,7 +81,26 @@ function documentLinks(journal, game) {
     if (document) linked.set(uuid, {type, id, name: document.name, img: document.thumb || document.img || ""});
   }
   const links = [...linked.values()];
-  return {scene: links.find(link => link.type === "Scene"), actors: links.filter(link => link.type === "Actor"),
+  let scene = links.find(link => link.type === "Scene");
+  let battleMap = null;
+  let mapStudio = null;
+  const encounter = sourceKey(journal);
+  const reference = journal.getFlag(ID, "gapReference");
+  const packageId = encounter?.packageId ?? reference?.packageId;
+  const mapId = encounter?.mapSourceId ?? reference?.mapSourceId;
+  const adventure = packageId && game.journal.contents.find(entry => entry.getFlag(ID, "gapAdventure")?.id === packageId);
+  const record = adventure?.getFlag?.(ID, "gapAdventure")?.maps?.find(row => row.id === mapId);
+  const targetId = scene?.id ?? record?.targetId;
+  const binding = targetId && adventure?.getFlag?.(ID, "gapMapBindings")?.[targetId];
+  const imported = binding?.state === "geometry-review" && game.scenes.get(binding.sceneId);
+  if (imported) {
+    const map = {type: "Scene", id: imported.id, name: imported.name, img: imported.thumb || ""};
+    if (scene && keepGapOverview(game.scenes.get(scene.id), binding, record?.type)) battleMap = map;
+    else scene = map;
+  } else if (targetId && adventure) {
+    mapStudio = {journalId: adventure.id, sceneId: targetId};
+  }
+  return {scene, battleMap, mapStudio, actors: links.filter(link => link.type === "Actor"),
     journals: links.filter(link => link.type === "JournalEntry"), items: links.filter(link => link.type === "Item")};
 }
 
@@ -58,7 +112,7 @@ export function readAdventureWorkspace(game, selectedId, Parser) {
     const marker = journal.getFlag(ID, "gapAdventure");
     if (!marker?.id || !Array.isArray(marker.chapters)) continue;
     groups.set(marker.id, {
-      id: marker.id, title: marker.title, chapters: new Map(marker.chapters.map(({id, title, status, included}) => [
+      id: marker.id, title: marker.title, mapStudioJournalId: journal.id, chapters: new Map(marker.chapters.map(({id, title, status, included}) => [
         id, {id, title, status, planned: !included, encounters: [], sideTracks: []}
       ]))
     });
@@ -116,7 +170,7 @@ export function openAdventureDocument(game, journalId, type, id) {
   const journal = game.journal.get(journalId);
   if (!sourceKey(journal) && !journal?.getFlag?.(ID, "gapReference")) return false;
   const links = documentLinks(journal, game);
-  if (type === "Scene" && links.scene?.id === id) return game.scenes.get(id)?.view();
+  if (type === "Scene" && (links.scene?.id === id || links.battleMap?.id === id)) return game.scenes.get(id)?.view();
   if (type === "Actor" && links.actors.some(actor => actor.id === id)) return game.actors.get(id)?.sheet?.render(true);
   if (type === "Item" && links.items.some(item => item.id === id)) return game.items.get(id)?.sheet?.render(true);
   return false;

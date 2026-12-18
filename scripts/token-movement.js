@@ -53,6 +53,10 @@ Hooks.once('init', () => {
       return {...style, color: PATH_COLOR, alpha: (style.alpha ?? 1) * .65};
     }
 
+    _getGridHighlightStyle() {
+      return {alpha: 0};
+    }
+
     _onVisibleChange() {
       super._onVisibleChange();
       if (this.#path) this.#path.visible = this.visible;

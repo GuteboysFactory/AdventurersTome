@@ -1,3 +1,5 @@
+import {isGapSourceJournal} from "./gap-workspace.mjs";
+
 globalThis.ATTestAI.assertEnabled();
 const ATSDKI_ID = "adventurers-tome";
 const ATSDKI_FLAG = "knownInformation";
@@ -24,7 +26,7 @@ function atSdkiProfile(journal) {
 }
 
 function atSdkiIsWorld(journal) {
-  return journal?.documentName === "JournalEntry" && (
+  return journal?.documentName === "JournalEntry" && !isGapSourceJournal(journal) && (
     String(globalThis.ATTestAI.flags(journal).getFlag?.(ATSDKI_ID, "type") || "") === "world" ||
     Boolean(globalThis.ATTestAI.flags(journal).getFlag?.(ATSDKI_ID, "worldProfile"))
   );

@@ -88,22 +88,12 @@ export async function gapDestination(env, type, scope) {
 export async function materializeGapEncounter(preview, encounterId, choices, env) {
   if (!env.canWrite()) throw Error("Only a GM in Genesys VTT can import an encounter.");
   const source = getGapEncounterSource(preview, encounterId);
-  if (!source?.scene?.asset) throw Error("This GAP encounter does not have a map to import.");
+  if (!source) throw Error("The selected GAP encounter is unavailable.");
 
   const scope = [preview.id, encounterId];
-  const sceneDest = await gapDestination(env, "Scene", [preview.id, source.scene.id, "scene"]);
-  const grid = source.scene.grid ?? {};
-  const staged = sceneDest.existing?.getFlag(MODULE, "gapScenePreparation") === true;
-  const background = env.sceneBackground?.(sceneDest.existing) ?? sceneDest.existing?.background?.src;
-  let gridSize, distance;
-  if (!sceneDest.existing || staged) {
-    if (!background && !choices.mapApproved) throw Error("Confirm the map is safe for players before uploading it.");
-    if (grid.enabled) {
-      gridSize = number(choices.gridSize, 50, 400, "grid size in pixels");
-      distance = typeof grid.distance === "number" && grid.distance > 0 ? grid.distance : 1;
-    }
-  }
-  if (sceneDest.existing?.getFlag(MODULE, "gapBulkInstalled") && source.encounter.participants?.length) {
+  const {existing: scene} = source.scene
+    ? await gapDestination(env, "Scene", [preview.id, source.scene.id, "scene"]) : {};
+  if (source.encounter.participants?.length) {
     const brief = await createGapEncounterBrief(preview, encounterId, {
       ...env, get: id => env.get("JournalEntry", id), create: data => env.create("JournalEntry", data)
     });
@@ -132,27 +122,6 @@ export async function materializeGapEncounter(preview, encounterId, choices, env
   if (plans.length > 50) throw Error("This encounter exceeds the 50-Actor import limit.");
   for (const plan of plans) if (!plan.destination.existing) env.validateActor(plan.data);
 
-  let scene = sceneDest.existing;
-  if (staged && background) {
-    if (grid.enabled) await scene.update({grid: {type: 1, size: gridSize, distance, units: grid.units ?? ""}});
-    await scene.setFlag(MODULE, "gapScenePreparation", false);
-  } else if (!scene || staged) {
-    const map = await source.readMap();
-    if (!env.canWrite()) throw Error("GM access changed.");
-    const {path, width, height} = await env.uploadMap(map);
-    const data = {
-      name: source.scene.name, width, height, background: {src: path},
-      active: false, navigation: false, ownership: {default: 0},
-      grid: grid.enabled ? {type: 1, size: gridSize, distance, units: grid.units ?? ""} : {type: 0}
-    };
-    if (staged) {
-      await env.repairSceneBackground(scene, data);
-      await scene.setFlag(MODULE, "gapScenePreparation", false);
-    } else {
-      env.initializeScene(data);
-      scene = await sceneDest.create(data);
-    }
-  }
   const actors = (choices.installedActors ?? []).map(({id, name}) => ({id, name}));
   for (const plan of plans) {
     const actor = await plan.destination.create(plan.data);
@@ -169,7 +138,7 @@ export async function materializeGapEncounter(preview, encounterId, choices, env
   const actorLinks = actors.map(actor => "<li>@UUID[Actor." + actor.id + "]</li>").join("");
   await linksDest.create({
     name: "Encounter documents", type: "text",
-    text: {format: 1, content: "<p>@UUID[Scene." + scene.id + "]</p><ul>" + actorLinks + "</ul>"}
+    text: {format: 1, content: (scene ? "<p>@UUID[Scene." + scene.id + "]</p>" : "") + "<ul>" + actorLinks + "</ul>"}
   });
-  return {sceneId: scene.id, sceneName: scene.name, actors, brief, warnings};
+  return {actors, brief, warnings};
 }

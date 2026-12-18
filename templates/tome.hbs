@@ -951,6 +951,7 @@
         {{#each adventureWorkspace.adventures}}
         <section class="at-adventure-group">
           <h2>{{title}}</h2>
+          {{#if mapStudioJournalId}}<button type="button" class="at-secondary" data-action="openAdventureMapStudio" data-journal-id="{{mapStudioJournalId}}"><i class="fa-solid fa-map" aria-hidden="true"></i> Map Studio</button>{{/if}}
           {{#each chapters}}
           <details class="at-adventure-chapter" open>
             <summary><strong>{{title}}</strong>{{#if planned}} <small>Planned</small>{{/if}}</summary>
@@ -982,6 +983,8 @@
           <div class="at-kicker">{{title}} · {{chapter}}{{#if sideTrack}} · Side track{{/if}}</div>
           <h2>{{name}}</h2>
           {{#if scene}}<button type="button" class="at-primary" data-action="openAdventureDocument" data-journal-id="{{id}}" data-document-id="{{scene.id}}" data-document-type="Scene"><i class="fa-solid fa-map" aria-hidden="true"></i> View scene · {{scene.name}}</button>{{/if}}
+          {{#if battleMap}}<button type="button" class="at-secondary" data-action="openAdventureDocument" data-journal-id="{{id}}" data-document-id="{{battleMap.id}}" data-document-type="Scene"><i class="fa-solid fa-map" aria-hidden="true"></i> Battle map · {{battleMap.name}}</button>{{/if}}
+          {{#if mapStudio}}<button type="button" class="at-secondary" data-action="openAdventureMapStudio" data-journal-id="{{mapStudio.journalId}}" data-scene-id="{{mapStudio.sceneId}}"><i class="fa-solid fa-map-location-dot" aria-hidden="true"></i> Choose library map</button>{{/if}}
           {{#if actors.length}}<div class="at-adventure-actor-links">
             {{#each actors}}<button type="button" class="at-secondary" data-action="openAdventureDocument" data-journal-id="{{../id}}" data-document-id="{{id}}" data-document-type="Actor"><i class="fa-solid fa-id-card" aria-hidden="true"></i> {{name}}</button>{{/each}}
           </div>{{/if}}

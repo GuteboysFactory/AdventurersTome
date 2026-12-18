@@ -81,7 +81,6 @@ import './migration-portraits.js';
       importGapBrief:function(_event,button){return this.importGapBrief(button.dataset.encounterId);},
       openGapBrief:function(){return this.openGapBrief();},
       importGapEncounter:function(_event,button){return this.importGapEncounter(button);},
-      openGapScene:function(){return this.openGapScene();},
       openGapActor:function(_event,button){return this.openGapActor(button.dataset.actorId);},
       prepareTaf:function(){return this.prepareTaf();},analyzeImported:function(){return this.analyzeImported();},restoreGmPrivate:function(){return this.restoreGmPrivate();},repairSceneBackgrounds:function(){return this.repairSceneBackgrounds();},
       openPendingGmNotes:function(){return this.openPendingGmNotes();},ignorePendingGmNotes:function(){return this.analyze({skipPending:true});},
@@ -235,17 +234,15 @@ import './migration-portraits.js';
       gm();
       if (game.system.id !== "genesys-vtt" || this.busy || !this.gapPreview) return;
       this.gapAdventure = null;
-      const uploadMaps = this.element.querySelector('[name="gapInstallMaps"]')?.checked === true;
       return this.run(async signal => {
         const {installGapAdventure} = await import("./gap-install.mjs");
-        this.gapAdventure = await installGapAdventure(this.gapPreview, this.gapInstallEnv(signal), {uploadMaps});
+        this.gapAdventure = await installGapAdventure(this.gapPreview, this.gapInstallEnv(signal));
       });
     }
 
     gapInstallEnv(signal) {
       const worldId = game.world.id;
       const digest = AdventurersTomeMigrationCore.digest;
-      const v14 = Number(game.release.generation) >= 14;
       const packageId = digest(new TextEncoder().encode("gap:" + this.gapPreview.id));
       const canWrite = () => !signal.aborted && game.user?.isGM && game.world.id === worldId && game.system.id === "genesys-vtt";
       return {canWrite, digest,
@@ -258,20 +255,6 @@ import './migration-portraits.js';
           if (!canWrite()) throw Error("GM access changed.");
           return (await getDocumentClass("Folder").create({type, name, folder: parent})).id;
         },
-        sceneBackground: scene => v14 ? scene?.initialLevel?.background?.src : scene?.background?.src,
-        initializeScene(data) {
-          if (v14) AdventurersTomeMigrationImport.initializeSceneLevel(data, foundry.utils.randomID());
-        },
-        async repairSceneBackground(scene, data) {
-          if (!canWrite()) throw Error("GM access changed.");
-          const {width, height, background, grid} = data;
-          if (v14) {
-            const level = scene.initialLevel;
-            if (!level) throw Error("Scene has no initial level.");
-            await scene.update({width, height, grid});
-            await level.update({'background.src': background.src});
-          } else await scene.update({width, height, background, grid});
-        },
         validateActor(data) {
           const ActorModel = CONFIG.Actor.dataModels.character;
           if (!ActorModel) throw Error("The Genesys Actor schema is unavailable.");
@@ -279,24 +262,10 @@ import './migration-portraits.js';
           for (const item of data.items) new CONFIG.Item.dataModels[item.type](item.system, {strict: true});
         },
         async uploadImage(path, bytes) {
-          let width, height;
-          if (path.startsWith("assets/maps/")) {
-            const url = URL.createObjectURL(new Blob([bytes]));
-            try {
-              const image = new Image();
-              await new Promise((resolve, reject) => {
-                image.onload = resolve;
-                image.onerror = () => reject(Error("The map image could not be decoded."));
-                image.src = url;
-              });
-              width = image.naturalWidth;
-              height = image.naturalHeight;
-            } finally { URL.revokeObjectURL(url); }
-          }
           const sha256 = await digest(bytes);
           const uploads = await restoreMedia({assets: [{source: path, packagePath: path, sha256}],
             files: new Map([[path, bytes]]), packageId: await packageId, signal});
-          return {path: uploads[path], width, height};
+          return {path: uploads[path]};
         },
         progress: message => {
           const progress = this.element?.querySelector("[data-gap-progress]");
@@ -310,13 +279,15 @@ import './migration-portraits.js';
       if (game.system.id !== "genesys-vtt" || this.busy || !this.gapPreview) return;
       this.gapBrief = null;
       return this.run(async signal => {
-        const {createGapEncounterBrief} = await import("./gap-preview.mjs");
+        const {createGapEncounterBrief, registerGapAdventure} = await import("./gap-preview.mjs");
         const env = this.gapInstallEnv(signal);
         const folder = await env.folder("JournalEntry", this.gapPreview.title, null);
-        this.gapBrief = await createGapEncounterBrief(this.gapPreview, encounterId, {
+        const journalEnv = {
           ...env, get: id => env.get("JournalEntry", id),
           create: data => env.create("JournalEntry", {...data, folder})
-        });
+        };
+        await registerGapAdventure(this.gapPreview, journalEnv);
+        this.gapBrief = await createGapEncounterBrief(this.gapPreview, encounterId, journalEnv);
       });
     }
 
@@ -325,17 +296,19 @@ import './migration-portraits.js';
       if (game.system.id !== "genesys-vtt" || this.busy || !this.gapPreview) return;
       const panel = button.closest("[data-gap-encounter]");
       const choices = {
-        gridSize: Number(panel.querySelector('[name="gapGridSize"]').value),
-        mapApproved: panel.querySelector('[name="gapMapApproved"]').checked,
         includeOptional: panel.querySelector('[name="gapIncludeOptional"]')?.checked === true
       };
       this.gapEncounter = null;
       this.gapBrief = null;
       return this.run(async signal => {
         const {materializeGapEncounter} = await import("./gap-materialize.mjs");
+        const {registerGapAdventure} = await import("./gap-preview.mjs");
         const env = this.gapInstallEnv(signal);
+        const journalFolder = await env.folder("JournalEntry", this.gapPreview.title, null);
+        await registerGapAdventure(this.gapPreview, {...env, get:id => env.get("JournalEntry", id),
+          create:data => env.create("JournalEntry", {...data, folder:journalFolder})});
         this.gapEncounter = await materializeGapEncounter(this.gapPreview, button.dataset.encounterId, choices, {
-          ...env, uploadMap: ({path, bytes}) => env.uploadImage(path, bytes),
+          ...env,
           create: async (type, data) => {
             const root = await env.folder(type, this.gapPreview.title, null);
             const folder = type === "Actor" ? await env.folder(type, "Encounter groups", root) : root;
@@ -344,11 +317,6 @@ import './migration-portraits.js';
         });
         this.gapBrief = this.gapEncounter.brief;
       });
-    }
-
-    openGapScene() {
-      gm();
-      if (game.system.id === "genesys-vtt" && this.gapEncounter) return game.scenes.get(this.gapEncounter.sceneId)?.view();
     }
 
     openGapActor(id) {

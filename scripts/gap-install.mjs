@@ -52,13 +52,13 @@ function itemData(row, folder) {
   }};
 }
 
-export async function installGapAdventure(preview, env, {uploadMaps = false} = {}) {
+export async function installGapAdventure(preview, env) {
   const source = getGapAdventureSource(preview);
   if (!env.canWrite() || !source) throw Error("Preview the GAP again as a GM in Genesys VTT.");
   const resources = await source.readResources();
   const report = {
-    actors: 0, encounterActors: 0, scenes: 0, items: 0, references: 0, portraits: 0, tokens: 0,
-    npcProfiles: 0, worldEntries: 0, movedDocuments: 0, reusedDocuments: 0, missingImages: 0, preparation: 0, support: 0, failures: [], notes: []
+    actors: 0, encounterActors: 0, maps: 0, items: 0, references: 0, portraits: 0, tokens: 0,
+    npcProfiles: 0, worldEntries: 0, movedDocuments: 0, reusedDocuments: 0, missingImages: 0, support: 0, failures: [], notes: []
   };
   const assets = new Map(), actors = new Map(), scenes = new Map(), folders = new Map(), actorGuidance = new Map();
   const checkAccess = () => {
@@ -181,39 +181,14 @@ export async function installGapAdventure(preview, env, {uploadMaps = false} = {
 
   for (const row of source.scenes.values()) {
     await attempt(row.name, async () => {
-      const dest = await gapDestination(env, "Scene", [preview.id, row.id, "scene"]);
-      const needsPreparation = row.sceneReadiness?.state !== "ready" || row.grid?.calibration === "required";
-      const media = uploadMaps && row.asset && !(env.sceneBackground?.(dest.existing) ?? dest.existing?.background?.src) ?
-        await attempt(row.name + " map", () => image(row.asset, "maps")) : null;
-      const gridSize = row.grid?.size;
-      const gridReady = row.grid?.enabled && Number.isInteger(gridSize) && gridSize >= 50 && gridSize <= 400;
-      const stage = needsPreparation || !media || (row.grid?.enabled && !gridReady);
-      const data = {
-        name: row.name, width: media?.width || 1200, height: media?.height || 900,
-        ...(media ? {background: {src: media.path}} : {}),
-        folder: await folder("Scene"), active: false, navigation: false, ownership: {default: 0},
-        grid: !stage && gridReady ? {type: 1, size: gridSize, distance: row.grid.distance || 1, units: row.grid.units ?? ""} : {type: 0}, flags: {[MODULE]: {gapScenePreparation: stage, gapBulkInstalled: true}}
-      };
-      if (dest.existing) {
-        report.reusedDocuments++;
-        await move(dest.existing, data.folder);
-        if (media && dest.existing.getFlag(MODULE, "gapScenePreparation")) {
-          await env.repairSceneBackground(dest.existing, data);
-        }
-      } else {
-        env.initializeScene(data);
-      }
-      const scene = await dest.create(data);
-      scenes.set(row.id, scene);
-      const needsSetup = Boolean(scene.getFlag(MODULE, "gapScenePreparation"));
-      resources.push({group: "scene-location", id: row.id + ":location", title: row.name, category: "location",
-        subtitle: preview.title, sceneId: scene.id, links: ["Scene." + scene.id],
-        content: needsSetup ? "Imported adventure map. Scene preparation is required." : "Imported adventure map."});
-      report.scenes++;
-      if (needsSetup) report.preparation++;
+      const {existing} = await gapDestination(env, "Scene", [preview.id, row.id, "scene"]);
+      if (existing) scenes.set(row.id, existing);
+      resources.push({group: "scene-location", id: row.id + ":location", title: row.name ?? row.title, category: "location",
+        subtitle: preview.title, mapSourceId: row.id, ...(existing ? {sceneId: existing.id, links: [existing.uuid]} : {}),
+        content: "Choose a map for this location in Map Studio."});
+      report.maps++;
     });
   }
-  if (!uploadMaps && [...source.scenes.values()].some(row => row.asset)) report.notes.push("Map files omitted. Approve the map option to attach them in one pass.");
 
   const items = new Map();
   for (const row of resources.filter(row => row.group === "items")) {
@@ -250,7 +225,7 @@ export async function installGapAdventure(preview, env, {uploadMaps = false} = {
       const worldProfile = row.group === "actor-guidance"
         ? {category: "npc", subtitle: row.subtitle, actorId: row.actorId, sourceUuid: "Actor." + row.actorId, sourceDocumentType: "Actor"}
         : row.group === "scene-location"
-          ? {category: "location", subtitle: row.subtitle, sourceUuid: "Scene." + row.sceneId, sourceDocumentType: "Scene"}
+          ? {category: "location", subtitle: row.subtitle, ...(row.sceneId ? {sourceUuid: "Scene." + row.sceneId, sourceDocumentType: "Scene"} : {})}
           : null;
       if (dest.existing) {
         report.reusedDocuments++;
@@ -269,11 +244,13 @@ export async function installGapAdventure(preview, env, {uploadMaps = false} = {
         ownership: {default: 0}, flags: {[MODULE]: {
           ...(worldProfile ? {type: "world", gapWorld: true, worldProfile} : {}),
           gapReference: {
-          packageId: preview.id, chapterId: row.chapterId || "", group: row.group
+          packageId: preview.id, chapterId: row.chapterId || "", group: row.group,
+          ...(row.mapSourceId ? {mapSourceId: row.mapSourceId} : {})
         }}}
       });
       documents.set(row.id, journal);
       if (!targets.has(row.id)) targets.set(row.id, "JournalEntry." + journal.id);
+      if (row.mapSourceId && !targets.has(row.mapSourceId)) targets.set(row.mapSourceId, "JournalEntry." + journal.id);
       report.references++;
       if (worldProfile) report.worldEntries++;
     });
@@ -314,7 +291,8 @@ export async function installGapAdventure(preview, env, {uploadMaps = false} = {
       const links = [];
       const scene = scenes.get(row.sceneId);
       if (scene) links.push("Scene." + scene.id);
-      else if (row.sceneId) report.failures.push(row.name + " · missing Scene " + row.sceneId);
+      else if (row.sceneId && targets.has(row.sceneId)) links.push(targets.get(row.sceneId));
+      else if (row.sceneId) report.failures.push(row.name + " · missing map " + row.sceneId);
       for (const [index, participant] of (row.participants ?? []).entries()) {
         const actorId = source.actors.get(participant.actorId)?.linkedActorId ?? participant.actorId;
         const entry = actors.get(actorId);
@@ -347,6 +325,7 @@ export async function installGapAdventure(preview, env, {uploadMaps = false} = {
   }
   for (const type of ["JournalEntry", "Actor", "Item", "Scene"]) {
     for (const document of env.list?.(type) ?? []) {
+      if (type === "Scene" && document.getFlag(MODULE, "gapMapArchived")) continue;
       const key = document.getFlag(MODULE, "gapEncounter")?.key ?? document.getFlag(MODULE, "gapDocument")?.key;
       let scope;
       try { scope = JSON.parse(key); } catch { continue; }
@@ -359,5 +338,5 @@ export async function installGapAdventure(preview, env, {uploadMaps = false} = {
       }
     }
   }
-  return {...outcome, ...report, status: report.failures.length || report.missingImages || report.preparation || report.notes.length ? "PARTIAL" : "PASS"};
+  return {...outcome, ...report, status: report.failures.length || report.missingImages || report.notes.length ? "PARTIAL" : "PASS"};
 }

@@ -1,3 +1,5 @@
+import {isGapSourceJournal} from "./gap-workspace.mjs";
+
 globalThis.ATTestAI.assertEnabled();
 const ATKI_ID = "adventurers-tome";
 const ATKI_FLAG = "knownInformation";
@@ -24,7 +26,7 @@ function atKiProfile(journal) {
 }
 
 function atKiIsWorld(journal) {
-  return journal?.documentName === "JournalEntry" && (
+  return journal?.documentName === "JournalEntry" && !isGapSourceJournal(journal) && (
     String(globalThis.ATTestAI.flags(journal).getFlag?.(ATKI_ID, "type") || "") === "world" ||
     Boolean(globalThis.ATTestAI.flags(journal).getFlag?.(ATKI_ID, "worldProfile"))
   );
@@ -377,6 +379,7 @@ async function atKiEnhanceTome() {
 }
 
 async function atKiEnhanceActorApp(app, element) {
+  if (game.system?.id === "genesys-vtt") return;
   const actor = atKiSheetActor(app);
   if (!actor) return;
   const journal = atKiJournalsForActor(actor)[0] || null;

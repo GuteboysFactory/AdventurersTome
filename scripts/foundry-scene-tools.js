@@ -437,7 +437,8 @@ function refreshScenePanel(){
   const openFolders=new Set([...list.querySelectorAll('details[open]')].map(element=>element.dataset.sceneFolder));
   const options=sceneOptions();
   const name=scene=>sceneName(scene,options);
-  const scenes=sceneRows().sort((a,b)=>a.navOrder-b.navOrder||name(a).localeCompare(name(b)));
+  const scenes=sceneRows().filter(scene=>scene.active || scene.isView || !scene.getFlag(ID,'gapMapArchived'))
+    .sort((a,b)=>a.navOrder-b.navOrder||name(a).localeCompare(name(b)));
   const previous=scenes.find(scene=>scene.id===previousSceneId);
   const back=root.querySelector('[data-scene-back]');
   back.hidden=!includedForViewer(options.previous);

@@ -5228,6 +5228,7 @@ class AdventurersTomeApp extends HandlebarsApplicationMixin(ApplicationV2) {
       selectAdventureEncounter: this._onSelectAdventureEncounter,
       createAdventureSideTrack: this._onCreateAdventureSideTrack,
       openAdventureDocument: this._onOpenAdventureDocument,
+      openAdventureMapStudio: this._onOpenAdventureMapStudio,
       editProfile: this._onEditProfile,
       cancelProfileEdit: this._onCancelProfileEdit,
       saveProfile: this._onSaveProfile,
@@ -7220,6 +7221,22 @@ class AdventurersTomeApp extends HandlebarsApplicationMixin(ApplicationV2) {
     const {openAdventureDocument} = await import("./gap-workspace.mjs");
     const {journalId, documentType, documentId} = target.dataset;
     return openAdventureDocument(game, journalId, documentType, documentId);
+  }
+
+  static async _onOpenAdventureMapStudio(_event, target) {
+    if (this.activeTab !== "campaignToolsAdventures" || !game.user.isGM || game.system.id !== "genesys-vtt") return;
+    try {
+      const {openMapStudio} = await import("./gap-map-studio.mjs");
+      const imported = await openMapStudio(game, target.dataset.journalId, target.dataset.sceneId, {
+        Dialog: foundry.applications.api.DialogV2, newId: () => foundry.utils.randomID()
+      });
+      if (imported) {
+        await this.render({parts: ["main"]});
+        ui.notifications.info("Library scene linked. Geometry review required.");
+      }
+    } catch (error) {
+      ui.notifications.error(error.message);
+    }
   }
 
   static async _onGoBack() {

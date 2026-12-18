@@ -197,7 +197,6 @@ export function makeDiceView({dice, timing, preferences, presetFor, onSound}) {
     model.shell.hidden = model.shadow.hidden = true;
     layer.append(model.shadow, model.shell);
   }
-  document.body.append(layer);
   const obstacles = visibleObstacles(viewport);
   if (preferences.sound && preferences.voiceFrequency !== "off") {
     for (const {sound} of obstacles) primeDiceReaction(sound);
@@ -205,6 +204,24 @@ export function makeDiceView({dice, timing, preferences, presetFor, onSound}) {
   const physics = buildTrajectories({...viewport, size, obstacles, timing, shapes: models.map(({shell}) => shell.dataset.shape),
     seed: `${timing.key}:${Math.round(viewport.width)}:${Math.round(viewport.height)}`});
   const sounds = physics.dice.flatMap((die, index) => die.sounds.map(sound => ({...sound, index}))).sort((a, b) => a.time - b.time);
+  const topLayer = typeof layer.showPopover === "function";
+  if (topLayer) layer.setAttribute("popover", "manual");
+  document.body.append(layer);
+  const raise = () => {
+    try {
+      if (layer.matches(":popover-open")) layer.hidePopover();
+      layer.showPopover();
+      return true;
+    } catch {
+      layer.removeAttribute("popover");
+      document.removeEventListener("toggle", onWindowToggle, true);
+      return false;
+    }
+  };
+  const onWindowToggle = event => {
+    if (event.newState === "open" && !event.target.classList?.contains("at-dice-table")) raise();
+  };
+  if (topLayer && raise()) document.addEventListener("toggle", onWindowToggle, true);
   let soundIndex = 0;
   let fade;
   return {
@@ -249,6 +266,7 @@ export function makeDiceView({dice, timing, preferences, presetFor, onSound}) {
     },
     close() {
       fade?.cancel();
+      document.removeEventListener("toggle", onWindowToggle, true);
       layer.remove();
     }
   };
