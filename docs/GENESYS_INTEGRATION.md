@@ -25,6 +25,7 @@ Locate the active module through `game.modules.get("adventurers-tome")?.api`. Su
 | --- | --- |
 | `relationships` | `api.genesys.listRelationships(actorUuid)` or `api.genesys.openRelationship(actorUuid, relationshipId)` |
 | `privateNpcV1` | `api.genesys.privateNpc.read(ref, section)` and `api.genesys.privateNpc.subscribe(onInvalidate)` |
+| `privateCharacterProfileV2` | `api.genesys.privateNpc.read(ref, "characterProfile")` and the same invalidation subscription |
 | `tokenBuilder` | `api.tokenBuilder.open(actorUuid)` |
 | `portrait` | `api.tokenBuilder.open(actorUuid, { portrait: true })` |
 | `diceVisualization` | `api.diceTable.prepareChatStage(resolvedDice, { whisper, blind, sceneId })` |
@@ -67,6 +68,12 @@ The bridge is available in Genesys worlds. Use `read({actorUuid}, section)` for 
 Tome checks the active GM's own Vault before looking up an Actor. A denied or locked request returns `{status: "unavailable"}`. An authorized lookup with no matching Actor returns `{status: "not-found"}`. An authorized Actor with no entries for a section returns an empty list. Reimport an older GAP to populate the section and assignment metadata on existing Vault entries.
 
 `subscribe(onInvalidate)` returns a function that removes the local subscription. On invalidation, clear the private sections immediately and discard pending results before starting new reads. Verify the response Actor UUID before rendering. Unsubscribe when the sheet closes. Treat a missing Tome API or an unavailable response as an empty private section and keep the normal Genesys sheet usable.
+
+### RC10 Character Profiles
+
+Use `hasCapability("privateCharacterProfileV2")` for the GM-only Biography and Creature Lore section. Pass the canonical GAP Actor UUID, or the package ID plus stable Actor source ID. A successful response includes the Actor UUID and plain-text entries shaped as `{fieldKey, title, text}`. Use `fieldKey === "biography"` to identify the Biography or Creature Lore heading. Apply the same invalidation, UUID and session checks as the other private NPC sections. This section does not carry introduction candidates, references to unpublished sources, or mechanics.
+
+Tome imports the profile and introduction candidates into the importing GM's Private Vault. It exposes the private profile under Biography & Lore on the Actor and linked World views. Reimport refreshes source text while preserving GM corrections and the Actor's state. Recipient-specific Reveal remains unavailable for GAP profiles. The import receipt reports PARTIAL when it has stored candidates for future review.
 
 The RC7 Aldern Foxglove case expects two abilities and two GM instructions. Verify the authorized GM view, lock and role changes, session changes, and recipient-specific Reveals with two player clients on Foundry 13.351 and 14.371. Reveal does not grant access to this API.
 

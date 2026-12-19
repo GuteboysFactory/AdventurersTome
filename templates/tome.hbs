@@ -595,6 +595,12 @@
         <div class="at-fact {{#if gmOnly}}is-gm-only{{/if}}"><span>{{label}}{{#if gmOnly}} <i class="fa-solid fa-lock" title="GM only"></i>{{/if}}</span><strong>{{value}}</strong></div>
         {{else}}<p class="at-empty">No facts have been added yet.</p>{{/each}}
       </aside>
+      {{#if isGM}}{{#if profileView.privateBiography}}
+        <article class="at-profile-panel" data-gap-private-biography>
+          <div class="at-profile-section-heading"><i class="fa-solid fa-lock"></i><h2>Private Biography &amp; Lore</h2></div>
+          {{#each profileView.privateBiography}}<details {{#if isBiography}}open{{/if}}><summary>{{title}}{{#if isCandidate}} · Player introduction awaiting Reveal{{/if}}</summary><p>{{text}}</p></details>{{/each}}
+        </article>
+      {{/if}}{{/if}}
     </section>
 
     {{> entityIntelligence profileView.intelligence profileSurface=true}}
@@ -718,6 +724,12 @@
     <section class="at-profile-content">
       <article class="at-profile-biography at-profile-panel at-shareable-text"><div class="at-profile-section-heading"><i class="fa-solid fa-book-open-reader"></i><h2>Known Information</h2>{{#if worldProfileView.syncedToJournal}}<span class="at-sync-badge"><i class="fa-solid fa-arrows-rotate"></i> Journal synced</span>{{/if}}</div>{{#if worldProfileView.body}}<p>{{worldProfileView.body}}</p>{{else}}<p class="at-empty">No Tome details have been added yet.</p>{{/if}}</article>
       <aside class="at-profile-facts at-profile-panel"><div class="at-profile-section-heading"><i class="fa-solid fa-bookmark"></i><h2>Facts</h2></div>{{#each worldProfileView.facts}}<div class="at-fact {{#if gmOnly}}is-gm-only{{/if}}"><span>{{label}}{{#if gmOnly}} <i class="fa-solid fa-lock" title="GM only"></i>{{/if}}</span><strong>{{value}}</strong></div>{{else}}<p class="at-empty">No structured facts have been added yet.</p>{{/each}}</aside>
+      {{#if isGM}}{{#if worldProfileView.privateBiography}}
+        <article class="at-profile-panel" data-gap-private-biography>
+          <div class="at-profile-section-heading"><i class="fa-solid fa-lock"></i><h2>Private Biography &amp; Lore</h2></div>
+          {{#each worldProfileView.privateBiography}}<details {{#if isBiography}}open{{/if}}><summary>{{title}}{{#if isCandidate}} · Player introduction awaiting Reveal{{/if}}</summary><p>{{text}}</p></details>{{/each}}
+        </article>
+      {{/if}}{{/if}}
     </section>
     {{> entityIntelligence worldProfileView.intelligence profileSurface=true}}
     {{#if worldProfileView.hasSuggestedCampaignMentions}}

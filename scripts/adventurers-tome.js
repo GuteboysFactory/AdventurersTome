@@ -1,3 +1,4 @@
+import {viewGapCharacterProfile} from './gap-character-profiles.mjs';
 import {loadManual,manualLanguage,manualMatches,saveManualLanguage} from './tome-manual.mjs';
 import {canReadPartyProfile} from './party-access-core.mjs';
 import {playerPresentationUpdate, presentationAuthorityUuid} from './player-visibility.mjs';
@@ -10,6 +11,15 @@ const MODULE_ID = "adventurers-tome";
 const DEFAULT_BACKGROUND = `modules/adventurers-tome/assets/default-hero.webp`;
 const FALLBACK_ACTOR_IMAGE = "icons/svg/mystery-man.svg";
 const FALLBACK_GENERIC_IMAGE = "icons/svg/book.svg";
+
+function privateGapProfile(actor) {
+  if (game.system?.id !== "genesys-vtt" || !game.user?.isGM || !actor) return [];
+  try {
+    return viewGapCharacterProfile(globalThis.ATTestAI.modules.get(MODULE_ID)?.api?.privateVault, actor);
+  } catch {
+    return [];
+  }
+}
 
 function homePartyLocationSettings() {
   const location = globalThis.ATTestAI.modules.get(MODULE_ID)?.api?.partyTravel?.location();
@@ -5845,6 +5855,7 @@ class AdventurersTomeApp extends HandlebarsApplicationMixin(ApplicationV2) {
         ...base,
         intelligence:globalThis.ATTestAI.modules.get(MODULE_ID)?.api?.entityIntelligence?.profile?.(profileActor.uuid),
         biography: profile.biography,
+        privateBiography: privateGapProfile(profileActor),
         motto: profile.motto,
         firstSession: canViewInTome(firstSession) ? entryView(firstSession) : (actorCampaignSessions[0] || null),
         facts: profile.facts,
@@ -5939,6 +5950,7 @@ class AdventurersTomeApp extends HandlebarsApplicationMixin(ApplicationV2) {
         journalId: worldEntry.id,
         linkedActor: linkedActorVisible ? actorView(linkedActor) : null,
         hasLinkedActor: linkedActorVisible,
+        privateBiography: linkedActorVisible ? privateGapProfile(linkedActor) : [],
         linkedActorInferred,
         syncPageName: getWorldSyncPage(worldEntry, profile)?.name || "",
         syncedToJournal: Boolean(getWorldSyncPage(worldEntry, profile)),
@@ -9779,6 +9791,16 @@ function flushQueuedTomeRefresh() {
 }
 
 function scheduleIndexViewRefresh() {scheduleTomeRefresh(null,null,{adventurersTomeDerivedLinks:true});}
+for (const hook of ["adventurersTomeVaultLockChanged", "adventurersTomePrivateNotesChanged", "updateUser", "updateWorld"]) {
+  Hooks.on(hook, () => {
+    if (game.system?.id !== "genesys-vtt" || !tomeApp?.rendered) return;
+    if (!game.user?.isGM || !globalThis.ATTestAI.modules.get(MODULE_ID)?.api?.privateVault?.allowed()) {
+      tomeApp.element?.querySelectorAll("[data-gap-private-biography]").forEach(node => node.remove());
+    }
+    if (["profile", "worldProfile"].includes(tomeApp.activeTab)) scheduleTomeRefresh();
+  });
+}
+
 Hooks.on("genesysVttRelationshipsChanged", () => {
   if (game.system?.id === "genesys-vtt" && tomeApp?.rendered && tomeApp.activeTab === "profile" && !tomeApp.profileEditing) {
     scheduleTomeRefresh(null, null, {adventurersTomeDerivedLinks:true});

@@ -291,6 +291,18 @@ import './migration-portraits.js';
           const library = game.genesysTalentLibrary;
           return new Map((library?.protocol === "genesys-talent-library-v1" ? library.list() : []).map(row => [row.id, row]));
         },
+        async writeCharacterProfiles(packId, updates) {
+          const vault = api()?.privateVault;
+          if (!canWrite() || !vault?.allowed()) throw Error("Unlock Private Vault and reimport these records.");
+          const {mergeGapCharacterProfileNotes} = await import("./gap-character-profiles.mjs");
+          const result = await vault.saveNotesBatch(updates.map(({actor, notes}) => ({
+            source: actor, update(current) {
+              if (!canWrite()) throw Error("GM access changed.");
+              return mergeGapCharacterProfileNotes(packId, current, notes);
+            }
+          })));
+          if (!result.legacySynced) throw Error("Private Vault saved the profiles. GM Notebook synchronization needs to be retried.");
+        },
         writeTalentReferences: (source, notes) => writeGapNotes(source, notes, "gapTalent"),
         writeAttackReferences: (source, notes) => writeGapNotes(source, notes, "gapAttack"),
         get: (type, id) => ({Scene: game.scenes, Actor: game.actors, Item: game.items, JournalEntry: game.journal})[type]?.get(id),

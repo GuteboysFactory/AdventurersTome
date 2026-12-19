@@ -5,6 +5,8 @@ import {deflateRawSync} from "node:zlib";
 import {createGapEncounterBrief, importGapAdventure, previewGap} from "../scripts/gap-preview.mjs";
 import {materializeGapEncounter} from "../scripts/gap-materialize.mjs";
 import {embedGapTalents, planGapTalents, saveGapTalentReferences} from "../scripts/gap-talents.mjs";
+import {createPrivateVaultStore} from "../scripts/private-vault-store.mjs";
+import {mergeGapCharacterProfileNotes} from "../scripts/gap-character-profiles.mjs";
 import {createGenesysPrivateNpc} from "../scripts/genesys-private-npc.mjs";
 import {planGapAttacks, protectGapAttacks} from "../scripts/gap-attacks.mjs";
 
@@ -114,7 +116,7 @@ test("GAP talent assignments deduplicate across source forms and keep GM guidanc
 });
 
 function fixture({prefix = "", changed = false, withMap = false, pathChecksums = false, padding = 0, withSupport = false,
-  privateAttack = false, gear = false, requireMechanics = false} = {}) {
+  privateAttack = false, gear = false, requireMechanics = false, biography = ""} = {}) {
   const files = {
     "adventure.json": bytes({id: "example", chapters: [{id: "example.chapter", title: "Chapter one"}]}),
     "actors/goblin.json": bytes({
@@ -149,11 +151,29 @@ function fixture({prefix = "", changed = false, withMap = false, pathChecksums =
     ]);
   }
   if (withMap) files["assets/maps/festival.png"] = Buffer.from("map bytes");
+  const actorId = "example.actor.goblin", profileId = "example.profile.goblin", fieldId = profileId + ".biography";
+  const visibility = {visibility: "gm-private", defaultVisible: false, revealPolicy: "never", rawActorProjectionAllowed: false};
+  const contractVersion = "2.0-rc10", index = "character-profiles/index.json";
+  if (biography) {
+    const path = "character-profiles/profiles/goblin.json", introId = profileId + ".introduction";
+    files[index] = bytes({...visibility, contractVersion, profiles: [{actorId, profileId, path}]});
+    files[path] = bytes({...visibility, actorId, id: profileId, biographyFieldId: fieldId,
+      records: [{...visibility, id: fieldId, fieldKey: "biography", label: "Creature Lore", text: biography}],
+      knownInformationRefs: [introId]});
+    files["character-profiles/reveal/goblin.json"] = bytes({
+      actorId, profileId, id: introId, recordKind: "character-known-information",
+      visibility: "player-revealable", defaultVisible: false, revealPolicy: "gm-controlled",
+      requiresGMApproval: true, recipientScope: "explicit-recipients", rawActorProjectionAllowed: false,
+      playerPayload: {title: "Goblin", text: "A visible goblin.", images: []}
+    });
+  }
   const checksums = Object.entries(files).map(([path, data]) => ({path, bytes: data.length, sha256: digest(data)}));
   files["checksums.json"] = bytes({algorithm: "sha256", files: pathChecksums ?
     Object.fromEntries(checksums.map(({path, sha256}) => [path, sha256])) : checksums});
   files["manifest.json"] = bytes({format: "genesys-adventure-pack", formatVersion: "1.0", id: "example",
-    title: "Example", system: {id: "genesys"}, entry: "adventure.json"});
+    title: "Example", system: {id: "genesys"}, entry: "adventure.json",
+    ...(biography ? {characterProfileContract: {index, contractVersion,
+      requiredCapability: "private-character-profile-projection-v2.0"}} : {})});
   if (changed) files["encounters/raid.json"][10] ^= 1;
   let offset = 0;
   let directorySize = 0;
@@ -384,6 +404,44 @@ test("one GAP install registers maps and creates canonical Actors, and resumes w
   const missingMechanics = await installGapAdventure(await previewGap(fixture({gear: true, requireMechanics: true}), options), env);
   assert.equal(missingMechanics.status, "PARTIAL");
   assert.match(missingMechanics.failures.join(), /Pack · Required mechanics/);
+
+  const settings = new Map();
+  let activeGm = true, writes = 0;
+  const vault = createPrivateVaultStore({
+    owner: () => activeGm ? "GM" : "player", allowed: () => activeGm, canonical: actor => actor,
+    read: key => settings.get(key), write: (key, value) => { settings.set(key, value); writes++; }
+  });
+  canonical.uuid = "Actor." + canonical.id;
+  canonical.documentName = "Actor";
+  env.writeCharacterProfiles = (packId, updates) => vault.saveNotesBatch(updates.map(({actor, notes}) => ({
+    source: actor, update: current => mergeGapCharacterProfileNotes(packId, current, notes)
+  })));
+  const profilePreview = await previewGap(fixture({gear: true, biography: "A secret history."}), options);
+  assert.doesNotMatch(JSON.stringify(profilePreview), /A secret history|A visible goblin/);
+  const profiles = await installGapAdventure(profilePreview, env);
+  assert.deepEqual(profiles.failures, []);
+  assert.equal(profiles.status, "PARTIAL");
+  assert.equal(profiles.characterProfiles, 1);
+  assert.equal(profiles.characterIntroductions, 1);
+  assert.equal(writes, 2);
+  assert.doesNotMatch(JSON.stringify([...documents.values()]), /A secret history|A visible goblin/);
+  await installGapAdventure(profilePreview, env);
+  assert.equal(writes, 2);
+  await vault.saveNotes(canonical, notes => notes.map(note =>
+    note.title === "Creature Lore" ? {...note, body: "GM correction."} : note));
+  await installGapAdventure(await previewGap(fixture({gear: true, biography: "Updated source."}), options), env);
+  assert.equal(canonical.system.wounds.value, 3);
+  assert.equal(vault.notes(canonical).length, 2);
+  const bridge = createGenesysPrivateNpc({
+    session: () => activeGm ? "GM" : null, vault: () => vault, resolveActor: () => canonical
+  });
+  const actorRef = {actorUuid: canonical.uuid};
+  assert.deepEqual(await bridge.read(actorRef, "characterProfile"), {
+    status: "ok", actorUuid: canonical.uuid, entries: [{fieldKey: "biography", title: "Creature Lore", text: "GM correction."}]
+  });
+  activeGm = false;
+  assert.deepEqual(await bridge.read(actorRef, "characterProfile"), {status: "unavailable"});
+  activeGm = true;
 
   const protectedNotes = new Map();
   env.writeAttackReferences = async (target, rows) => protectedNotes.set(target.id, rows);

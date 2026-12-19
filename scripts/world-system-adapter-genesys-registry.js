@@ -176,7 +176,8 @@ Hooks.on("adventurersTomeCoreApiReady", api => {
     hasCapability(name) {
       switch (name) {
         case "relationships": return Boolean(atGrRelationshipsProvider());
-        case "privateNpcV1": return true;
+        case "privateNpcV1":
+        case "privateCharacterProfileV2": return true;
         case "adversaryForge": return api.genesysAdversaries?.canOpen() === true;
         case "tokenBuilder":
         case "portrait": return typeof api.tokenBuilder?.open === "function";

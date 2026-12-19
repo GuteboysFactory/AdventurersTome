@@ -1518,6 +1518,16 @@
   white-space: pre-line;
 }
 
+[data-gap-private-biography] {
+  grid-column: 1 / -1;
+}
+
+[data-gap-private-biography] details > p {
+  color: #c5b184;
+  line-height: 1.72;
+  white-space: pre-line;
+}
+
 .at-fact {
   display: grid;
   grid-template-columns: minmax(90px, 0.8fr) minmax(0, 1.2fr);

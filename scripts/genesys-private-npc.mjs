@@ -1,4 +1,6 @@
-const sections = new Set(["talents", "abilities", "gmInstructions"]);
+import {viewGapCharacterProfile} from "./gap-character-profiles.mjs";
+
+const sections = new Set(["talents", "abilities", "gmInstructions", "characterProfile"]);
 const unavailable = () => ({status: "unavailable"});
 
 export function createGenesysPrivateNpc({vault, session, resolveActor, watch}) {
@@ -14,6 +16,12 @@ export function createGenesysPrivateNpc({vault, session, resolveActor, watch}) {
         const store = vault();
         const actor = resolveActor(ref);
         if (!actor) return {status: "not-found"};
+        if (section === "characterProfile") {
+          const entries = viewGapCharacterProfile(store, actor).filter(row => !row.isCandidate)
+            .map(({fieldKey, title, text}) => ({fieldKey, title, text}));
+          if (!allowed() || session() !== owner || vault() !== store) return unavailable();
+          return {status: "ok", actorUuid: actor.uuid, entries};
+        }
         const entries = [];
         for (const note of store.notes(actor)) {
           const attack = section === "gmInstructions" && typeof note.gapAttack === "string";

@@ -3,6 +3,8 @@ import {gapDestination, prepareGapAdversary} from "./gap-materialize.mjs";
 import {embedGapTalents, planGapTalents, saveGapTalentReferences} from "./gap-talents.mjs";
 import {planGapAttacks, protectGapAttacks} from "./gap-attacks.mjs";
 
+import {gapCharacterProfileNotes} from "./gap-character-profiles.mjs";
+
 const MODULE = "adventurers-tome";
 const roles = {minion: "Minions", rival: "Rivals", nemesis: "Nemeses"};
 const actorTree = [["NPC"], ...Object.values(roles).map(role => [role]), ...Object.values(roles).map(role => ["Monsters", role])];
@@ -61,6 +63,7 @@ export async function installGapAdventure(preview, env) {
   const report = {
     actors: 0, encounterActors: 0, maps: 0, items: 0, talents: 0, protectedTalents: 0, references: 0, portraits: 0, tokens: 0,
     npcProfiles: 0, worldEntries: 0, movedDocuments: 0, reusedDocuments: 0, missingImages: 0, support: 0,
+    characterProfiles: 0, characterIntroductions: 0,
     protectedAttacks: 0, repairedAttackDocuments: 0, failures: [], notes: []
   };
   const assets = new Map(), actors = new Map(), scenes = new Map(), folders = new Map(), actorGuidance = new Map();
@@ -397,6 +400,29 @@ export async function installGapAdventure(preview, env) {
       await page(journal, [preview.id, row.id, "references"], "Encounter documents", list(links), true);
     });
   }
+  const profileSource = source.characterProfiles;
+  report.failures.push(...profileSource.issues);
+  if (profileSource.profiles.length) {
+    await attempt("Private character profiles", async () => {
+      if (!env.writeCharacterProfiles) throw Error("Character profiles require Private Vault.");
+      const profiles = new Map(profileSource.profiles.map(row => [row.profile.actorId, row]));
+      const updates = [];
+      let savedProfiles = 0, introductions = 0;
+      for (const [id, {actor}] of actors) {
+        const row = profiles.get(id);
+        updates.push({actor, notes: row ? gapCharacterProfileNotes(preview.id, row) : []});
+        if (!row) continue;
+        profiles.delete(id);
+        savedProfiles++;
+        introductions += row.introductions.length;
+      }
+      if (profiles.size) report.failures.push("Some private character profiles have no installed Actor.");
+      await env.writeCharacterProfiles(preview.id, updates);
+      report.characterProfiles = savedProfiles;
+      report.characterIntroductions = introductions;
+      if (introductions) report.notes.push("Player introductions are held in Private Vault for GM review. Recipient-specific Reveal is unavailable for GAP profiles.");
+    });
+  }
   for (const type of ["JournalEntry", "Actor", "Item", "Scene"]) {
     for (const document of env.list?.(type) ?? []) {
       if (type === "Scene" && document.getFlag(MODULE, "gapMapArchived")) continue;
@@ -417,5 +443,5 @@ export async function installGapAdventure(preview, env) {
       }
     }
   }
-  return {...outcome, ...report, status: report.failures.length || report.missingImages || report.protectedAttacks ? "PARTIAL" : "PASS"};
+  return {...outcome, ...report, status: report.failures.length || report.missingImages || report.protectedAttacks || report.characterIntroductions ? "PARTIAL" : "PASS"};
 }

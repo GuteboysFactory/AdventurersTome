@@ -1,3 +1,5 @@
+import {readGapCharacterProfiles} from "./gap-character-profiles.mjs";
+
 const MAX_ARCHIVE = 512 * 1024 * 1024;
 const MAX_ENTRY = 64 * 1024 * 1024;
 const MAX_EXPANDED = 1024 * 1024 * 1024;
@@ -201,6 +203,8 @@ export async function previewGap(file, {systemId, digest, signal} = {}) {
     if (chapter && !chapterForEncounter.has(id)) chapterForEncounter.set(id, chapter);
   }
 
+  const characterProfiles = await readGapCharacterProfiles(manifest.characterProfileContract, files.keys(), json, actors);
+  warnings.push(...characterProfiles.issues);
   const preview = {
     id: manifest.id, title: text(manifest.title), version: text(manifest.packVersion),
     maps: [...scenes.values()].map(row => ({id: row.id, name: row.name ?? row.title, type: text(row.sceneType)})),
@@ -234,7 +238,7 @@ export async function previewGap(file, {systemId, digest, signal} = {}) {
       };
     })
   };
-  reviewedSources.set(preview, {scenes, actors, encounters, talents, attacks, read, async readResources() {
+  reviewedSources.set(preview, {scenes, actors, encounters, talents, attacks, characterProfiles, read, async readResources() {
     const resources = [];
     for (const path of files.keys()) {
       if (path.startsWith("items/actor-attacks/")) continue;
