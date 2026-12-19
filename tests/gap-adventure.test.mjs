@@ -116,9 +116,10 @@ test("GAP talent assignments deduplicate across source forms and keep GM guidanc
 });
 
 function fixture({prefix = "", changed = false, withMap = false, pathChecksums = false, padding = 0, withSupport = false,
-  privateAttack = false, gear = false, requireMechanics = false, biography = ""} = {}) {
+  privateAttack = false, gear = false, requireMechanics = false, biography = "", campaignPresentation} = {}) {
   const files = {
-    "adventure.json": bytes({id: "example", chapters: [{id: "example.chapter", title: "Chapter one"}]}),
+    "adventure.json": bytes({id: "example", subtitle: "GM-only subtitle", playerFacingText: "Editorial note",
+      campaignPresentation, chapters: [{id: "example.chapter", title: "Chapter one"}]}),
     "actors/goblin.json": bytes({
       id: "example.actor.goblin", name: "Goblin Raider", actorType: "minion", visibility: "public",
       ...(gear ? {portrait: "assets/portraits/goblin.png", tokenImage: "assets/tokens/goblin.png"} : {}),
@@ -369,6 +370,8 @@ test("one GAP install registers maps and creates canonical Actors, and resumes w
     }
   };
   const report = await installGapAdventure(plan, env);
+  assert.equal(report.campaignInfoUpdated, undefined);
+  assert.deepEqual(plan.campaignInfo, {campaignTitle: "Example"});
   assert.deepEqual(report.failures, []);
   assert.equal(report.actors, 2);
   assert.equal(report.npcProfiles, 1);
@@ -401,6 +404,18 @@ test("one GAP install registers maps and creates canonical Actors, and resumes w
   const {status: pass, notes} = await installGapAdventure(await previewGap(fixture({gear: true}), options), env);
   assert.equal(pass, "PASS");
   assert.equal(notes.length, 1);
+  const publicPreview = await previewGap(fixture({gear: true, campaignPresentation: {
+    visibility: "player-public", defaultVisible: true, welcomeTitle: "Welcome to the festival"
+  }}), options);
+  const closedPreview = await previewGap(fixture({campaignPresentation: {
+    visibility: "player-public", defaultVisible: true, revealPolicy: "never", welcomeText: "Keep private"
+  }}), options);
+  assert.deepEqual(closedPreview.campaignInfo, {campaignTitle: "Example"});
+  const publicReport = await installGapAdventure(publicPreview, {...env, applyCampaignInfo(info) {
+    assert.deepEqual(info, {campaignTitle: "Example", welcomeTitle: "Welcome to the festival"});
+    return Object.keys(info).length;
+  }});
+  assert.equal(publicReport.campaignInfoUpdated, 2);
   const missingMechanics = await installGapAdventure(await previewGap(fixture({gear: true, requireMechanics: true}), options), env);
   assert.equal(missingMechanics.status, "PARTIAL");
   assert.match(missingMechanics.failures.join(), /Pack · Required mechanics/);

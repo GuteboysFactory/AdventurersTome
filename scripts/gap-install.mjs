@@ -443,5 +443,8 @@ export async function installGapAdventure(preview, env) {
       }
     }
   }
+  if (env.applyCampaignInfo) {
+    report.campaignInfoUpdated = await attempt("Campaign Info", () => env.applyCampaignInfo(preview.campaignInfo));
+  }
   return {...outcome, ...report, status: report.failures.length || report.missingImages || report.protectedAttacks || report.characterIntroductions ? "PARTIAL" : "PASS"};
 }

@@ -235,14 +235,15 @@ import './migration-portraits.js';
       if (game.system.id !== "genesys-vtt" || this.busy || !this.gapPreview) return;
       const element = this.element?.[0] || this.element;
       const repairPrivateAttacks = element?.querySelector('[name="gapRepairPrivateAttacks"]')?.checked === true;
+      const updateCampaignInfo = element?.querySelector('[name="gapUpdateCampaignInfo"]')?.checked === true;
       this.gapAdventure = null;
       return this.run(async signal => {
         const {installGapAdventure} = await import("./gap-install.mjs");
-        this.gapAdventure = await installGapAdventure(this.gapPreview, this.gapInstallEnv(signal, {repairPrivateAttacks}));
+        this.gapAdventure = await installGapAdventure(this.gapPreview, this.gapInstallEnv(signal, {repairPrivateAttacks, updateCampaignInfo}));
       });
     }
 
-    gapInstallEnv(signal, {repairPrivateAttacks = false} = {}) {
+    gapInstallEnv(signal, {repairPrivateAttacks = false, updateCampaignInfo = false} = {}) {
       const worldId = game.world.id;
       const userId = game.user.id;
       const digest = AdventurersTomeMigrationCore.digest;
@@ -280,6 +281,16 @@ import './migration-portraits.js';
         });
       }
       return {canWrite, digest, repairPrivateAttacks,
+        ...(updateCampaignInfo ? {async applyCampaignInfo(info) {
+          let count = 0;
+          for (const key of ["campaignTitle", "campaignSubtitle", "welcomeTitle", "welcomeText"]) {
+            if (!info?.[key]) continue;
+            if (!canWrite()) throw Error("GM access changed.");
+            await globalThis.ATTestAI.settings.set(ID, key, info[key]);
+            count++;
+          }
+          return count;
+        }} : {}),
         hasUnlinkedAttackCopies(actor, rows) {
           const names = new Set(rows.map(row => row.data.name));
           return (unlinkedTokens.get(actor.id) ?? []).some(token =>

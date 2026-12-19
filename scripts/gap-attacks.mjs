@@ -96,7 +96,9 @@ export async function protectGapAttacks(actor, rows, env, legacyDocuments = new 
     notes.push({
       id: "gap-attack-" + (await env.digest(new TextEncoder().encode(noteKey))).slice(0, 24),
       title: row.data.name, body: attackText(row.data), type: "secret", status: "open",
-      gapAttack: JSON.stringify({sourceId: row.id, profile: row.data}),
+      gapAttack: JSON.stringify({sourceId: row.id, visibility: "gm-private",
+        structured: row.definition?.visibility === "gm-private" &&
+          Array.isArray(row.definition.attackMechanics?.weaponQualities), profile: row.data}),
       gapAttackArchive: archived.map(({uuid, data}) => ({uuid, data}))
     });
   }

@@ -205,8 +205,18 @@ export async function previewGap(file, {systemId, digest, signal} = {}) {
 
   const characterProfiles = await readGapCharacterProfiles(manifest.characterProfileContract, files.keys(), json, actors);
   warnings.push(...characterProfiles.issues);
+  const campaignInfo = {campaignTitle: text(manifest.title)};
+  const presentation = adventure.campaignPresentation;
+  if (["public", "player-public"].includes(presentation?.visibility) &&
+      presentation.defaultVisible === true && presentation.requiresGMApproval !== true && presentation.grantToPlayers !== false &&
+      (presentation.revealPolicy == null || ["public", "always"].includes(presentation.revealPolicy))) {
+    for (const key of ["campaignSubtitle", "welcomeTitle", "welcomeText"]) {
+      const value = text(presentation[key]);
+      if (value) campaignInfo[key] = value;
+    }
+  }
   const preview = {
-    id: manifest.id, title: text(manifest.title), version: text(manifest.packVersion),
+    id: manifest.id, title: text(manifest.title), version: text(manifest.packVersion), campaignInfo,
     maps: [...scenes.values()].map(row => ({id: row.id, name: row.name ?? row.title, type: text(row.sceneType)})),
     chapters: adventure.chapters.map(row => ({id: text(row.id), title: text(row.title), status: text(row.status), included: chapters.has(row.id)})),
     warnings,

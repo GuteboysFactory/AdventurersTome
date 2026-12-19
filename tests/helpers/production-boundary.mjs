@@ -7,6 +7,7 @@ import * as digestPool from '../../scripts/index-digest-pool.mjs';
 import * as playerCharacters from '../../scripts/player-character-core.mjs';
 import * as gapWorkspace from '../../scripts/gap-workspace.mjs';
 import * as genesysPrivateNpc from '../../scripts/genesys-private-npc.mjs';
+import * as genesysPrivateAttack from '../../scripts/genesys-private-attack.mjs';
 const create=vm.createContext;
 vm.createContext=function(sandbox={},...args){
  const defaults={assertEnabled(){},flags:d=>d,get modules(){return sandbox.game?.modules;},get settings(){return sandbox.game?.settings;},get socket(){return sandbox.game?.socket;}};
@@ -25,7 +26,7 @@ vm.runInContext=function(code,context,...args){
    run.call(this,'{'+platform+'\nObject.assign(globalThis,{'+names+'});}',context);
    return '';
   }
-  const exports=({'analysis-learning-scope.mjs':learningScope,'index-digest-pool.mjs':digestPool,'player-character-core.mjs':playerCharacters,'gap-workspace.mjs':gapWorkspace,'genesys-private-npc.mjs':genesysPrivateNpc})[file];
+  const exports=({'analysis-learning-scope.mjs':learningScope,'index-digest-pool.mjs':digestPool,'player-character-core.mjs':playerCharacters,'gap-workspace.mjs':gapWorkspace,'genesys-private-npc.mjs':genesysPrivateNpc,'genesys-private-attack.mjs':genesysPrivateAttack})[file];
   if(!exports)return line;
   for(const name of names.split(',').map(s=>s.trim()))context[name]=exports[name];
   return '';

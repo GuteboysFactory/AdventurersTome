@@ -59,6 +59,8 @@ GAP import registers map records in **Campaign Tools → Adventures → Map Stud
 
 Use **Goblin Raid – Initial Assault** as the joint integration fixture. It creates one Actor for the three-member Goblin Raider group. An imported weapon's numerical damage is used as its fixed value. The importer reuses Actors and journals by package identity on retry or reimport, preserving GM edits and existing Map Studio bindings.
 
+Campaign Info is opt-in during GAP import. Tome uses the package title and previews any public welcome copy before applying it. GAP can supply an optional `adventure.campaignPresentation` object with `visibility: "player-public"`, `defaultVisible: true`, and the optional plain-text `campaignSubtitle`, `welcomeTitle` and `welcomeText` fields. GM-only adventure text never supplies that welcome copy.
+
 GAP talent assignments resolve by stable source ID against the package's definitions and the Genesys talent library. Explicitly public mechanical talents can be embedded on NPC Actors. Reimport adds missing talents and preserves existing items, ranks and play state. Private assignments, narrative guidance and proposed custom rules are saved to the importing GM's Private Vault. Missing definitions and a locked Vault are reported.
 
 ### Private NPC API v1
@@ -86,6 +88,14 @@ Private attacks appear as `gm-reference` entries in `privateNpcV1.read(ref, "gmI
 On a world copy, select **Repair legacy private attacks in this world copy** before reimporting. Tome saves identifiable older attack Items and source Journals to that GM's Private Vault before removing the replicated copies. The repair preserves Actors and their game state. Ambiguous weapons, concurrent edits and unlinked token copies are reported for GM review. Keep player access to the world restricted until the repair and a client review are complete.
 
 A gear-reference information notice does not change `PASS`. The receipt stays `PARTIAL` if required mechanics are unavailable, if records fail or if private attacks cannot be offered through a secure execution path.
+
+### Private Attack API v1 for joint QA
+
+On a test world copy using a Tome QA package, enable **Test private Genesys attacks** in Configure Settings. The capability is off by default. Reimport to identify structured Vault profiles from a GAP archive. QA.18 notes and unclassified legacy profiles remain manual references until a structured, explicitly private definition is imported.
+
+The active GM can discover `api.genesys.hasCapability("privateAttackV1")` and call `api.genesys.privateAttack.authorize({actorUuid, attackId, targetUuid, sceneId, encounter, turn, range, mode, commandId})`. Capability discovery requires an unlocked Vault. The result is `{status:"unavailable"}` or `{status:"ok", actorUuid, attackId, mode, commandId, profile:{name, visibility:"gm-private", damageMode:"fixed", damage, critical, skillId, range, qualities:[{id,rank}]}}`. The caller's turn value is opaque to Tome. `actorUuid` identifies the Vault's source World Actor. For an unlinked token, Tome independently resolves the active synthetic Actor through Genesys initiative and checks that its base Actor matches the request. The full request is tied to the observed scene, encounter, actual attacker, target and active turn. The profile exists only in the authorized local GM path.
+
+`valid(commandId)` rechecks the grant synchronously. Vault changes, session changes, scene departure and invalid encounters revoke the grant. Tome refuses a repeated authorization ID during the same page session. Genesys must revalidate immediately before execution and own durable, idempotent application and recovery across reloads or disconnects. The QA toggle does not constitute production approval.
 
 ## Adversary Forge
 

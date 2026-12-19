@@ -838,16 +838,23 @@ function foundryOwnershipLabel(document) {
   return "None";
 }
 
-function accessView(document) {
-  const access = getTomeAccess(document);
-  const notes = access.notes.map((note) => ({
+function gmNoteView(note, includeOptions = true) {
+  const view = {
     ...note,
     typeLabel: GM_NOTE_TYPES[note.type]?.label || "Note",
     typeIcon: GM_NOTE_TYPES[note.type]?.icon || "fa-note-sticky",
-    statusLabel: GM_NOTE_STATUSES[note.status]?.label || "Open",
+    statusLabel: GM_NOTE_STATUSES[note.status]?.label || "Open"
+  };
+  if (!includeOptions) return view;
+  return {...view,
     typeOptions: Object.entries(GM_NOTE_TYPES).map(([id, meta]) => ({ id, ...meta, selected: note.type === id })),
     statusOptions: Object.entries(GM_NOTE_STATUSES).map(([id, meta]) => ({ id, ...meta, selected: note.status === id }))
-  }));
+  };
+}
+
+function accessView(document) {
+  const access = getTomeAccess(document);
+  const notes = access.notes.map(note => gmNoteView(note));
   return {
     ...access,
     notes,
@@ -4861,21 +4868,22 @@ function nextGmSessionNumber() {
   return (latest.length ? Math.max(...latest) : 0) + 1;
 }
 
-function buildGmNotebookRows() {
+function buildGmNotebookRows({overview = false} = {}) {
   const nextSession = nextGmSessionNumber();
-  const documents = [
-    ...game.actors.contents.map((document) => ({ document, documentType: "actor" })),
-    ...game.journal.contents.map((document) => ({ document, documentType: "journal" }))
-  ];
+  const documents = [...game.actors.contents, ...game.journal.contents];
+  const vault = globalThis.ATTestAI.modules.get(MODULE_ID)?.api?.privateVault;
+  const sources = globalThis.AdventurersTomeVaultSecurity && vault?.notesForDocuments
+    ? vault.notesForDocuments(documents)
+    : documents.map(document => ({document, notes: getTomeAccess(document).notes}));
   const rows = [];
-  for (const { document, documentType } of documents) {
-    const access = accessView(document);
-    if (!access.notes.length) continue;
+  for (const {document, notes} of sources) {
+    if (!notes.length) continue;
+    const documentType = document.documentName === "Actor" ? "actor" : "journal";
     const ref = documentType === "actor" ? "actor" : (inferJournalRefKey(document).split(":")[0] || "journal");
     const kind = ref === "actor" ? "Character" : ref[0].toUpperCase() + ref.slice(1);
-    for (const note of access.notes) {
+    for (const note of notes) {
       rows.push({
-        ...note,
+        ...gmNoteView(note, !overview),
         documentId: document.id,
         documentType,
         documentName: document.name,
@@ -4883,7 +4891,8 @@ function buildGmNotebookRows() {
         standalone: false,
         due: note.status !== "resolved" && note.sessionTarget != null && note.sessionTarget <= nextSession,
         resolved: note.status === "resolved",
-        searchText: [note.title, note.body, note.typeLabel, note.trigger, document.name, kind].filter(Boolean).join(" ").toLowerCase()
+        ...(!overview ? {searchText: [note.title, note.body, GM_NOTE_TYPES[note.type]?.label || "Note",
+          note.trigger, document.name, kind].filter(Boolean).join(" ").toLowerCase()} : {})
       });
     }
   }
@@ -4898,11 +4907,23 @@ function buildGmNotebookRows() {
       documentId: "gm-workspace", documentType: "workspace", documentName: "GM Notebook", sourceKind: "Notebook", standalone: true,
       due: note.status !== "resolved" && note.sessionTarget != null && note.sessionTarget <= nextSession,
       resolved: note.status === "resolved",
-      searchText: [note.title, note.body, typeLabel, note.trigger, "GM Notebook", "Notebook"].filter(Boolean).join(" ").toLowerCase()
+      ...(!overview ? {searchText: [note.title, note.body, typeLabel, note.trigger, "GM Notebook", "Notebook"]
+        .filter(Boolean).join(" ").toLowerCase()} : {})
     });
   }
 
   rows.sort((a,b) => Number(b.pinned)-Number(a.pinned) || Number(b.due)-Number(a.due) || Number(a.status === "resolved")-Number(b.status === "resolved") || (b.updatedAt-a.updatedAt));
+  const overviewRows = rows.filter(row => row.status !== "resolved").slice(0, 6);
+  const stats = {
+    total: rows.length,
+    open: rows.filter(n => n.status !== "resolved").length,
+    pinned: rows.filter(n => n.pinned && n.status !== "resolved").length,
+    due: rows.filter(n => n.due).length,
+    secrets: rows.filter(n => n.type === "secret" && n.status !== "resolved").length,
+    reveals: rows.filter(n => n.type === "reveal" && n.status !== "resolved").length,
+    resolved: rows.filter(n => n.status === "resolved").length
+  };
+  if (overview) return {overviewRows, nextSession, stats};
   const widgetMeta = new Map(NOTEBOOK_WIDGET_DEFS.map(([id, label, icon, _visible, _size, description]) => [id, { label, icon, description }]));
   const layout = workspace.layout.map((item) => {
     const meta = widgetMeta.get(item.id) || { label: item.id, icon: "fa-square", description: "" };
@@ -4925,7 +4946,7 @@ function buildGmNotebookRows() {
   });
   return {
     rows,
-    overviewRows: rows.filter((row) => row.status !== "resolved").slice(0, 6),
+    overviewRows,
     scratchpad: workspace.scratchpad,
     pads: workspace.pads.map((pad) => ({
       ...pad,
@@ -4946,15 +4967,7 @@ function buildGmNotebookRows() {
     sizeOptions: Object.entries(NOTEBOOK_WIDGET_SIZES).map(([id, label]) => ({ id, label })),
     nextSession,
     typeOptions: Object.entries(GM_NOTE_TYPES).map(([id, meta]) => ({ id, ...meta })),
-    stats: {
-      total: rows.length,
-      open: rows.filter((n) => n.status !== "resolved").length,
-      pinned: rows.filter((n) => n.pinned && n.status !== "resolved").length,
-      due: rows.filter((n) => n.due).length,
-      secrets: rows.filter((n) => n.type === "secret" && n.status !== "resolved").length,
-      reveals: rows.filter((n) => n.type === "reveal" && n.status !== "resolved").length,
-      resolved: rows.filter((n) => n.status === "resolved").length
-    }
+    stats
   };
 }
 
@@ -5197,7 +5210,7 @@ function tomeViewNeeds(tab) {
     world:['world'], worldProfile:['sessions','quests','world','actors'],
     rules:['rules'], ruleDetail:['rules'],
     search:['sessions','quests','world','rules','group','search'],
-    campaignToolsOverview:['sessions','quests','world','group','analysis','memory','notebook','reveal'],
+    campaignToolsOverview:['analysis','memory','notebook'],
     campaignToolsMemory:['memory'], campaignToolsAnalysis:['memory','analysis','relationships'],
     campaignToolsAdventures:[], campaignToolsIndex:[], campaignToolsVault:[], campaignToolsPeople:[], campaignToolsAssistant:['notebook','reveal'], campaignToolsSignals:[],
     gmDashboard:['sessions','quests','world','group','dashboard'],
@@ -6170,7 +6183,8 @@ class AdventurersTomeApp extends HandlebarsApplicationMixin(ApplicationV2) {
       const meta = tomeRefMeta(this._quickCaptureSourceRef);
       return meta ? { ...meta, targetValue: this._quickCaptureSourceRef } : null;
     })();
-    const notebook = game.user.isGM && needs.has("notebook") ? measured("view-notebook",()=>buildGmNotebookRows()) : { rows: [], nextSession: 1, stats: {} };
+    const notebook = game.user.isGM && needs.has("notebook") ? measured("view-notebook",()=>buildGmNotebookRows({overview: this.activeTab === "campaignToolsOverview"}))
+      : { rows: [], nextSession: 1, stats: {} };
     const quickCapture = game.user.isGM && needs.has("capture") ? {
       nextSession: notebook.nextSession,
       current: quickCaptureCurrent,
@@ -7868,7 +7882,7 @@ class AdventurersTomeApp extends HandlebarsApplicationMixin(ApplicationV2) {
     const form = this.element?.querySelector(".at-notebook-capture-form");
     if (!form) return;
     const set = (name, value) => { const input = form.querySelector(`[name="${name}"]`); if (input) input.value = value ?? ""; };
-    set("workspaceNoteId", ""); set("workspaceTitle", ""); set("workspaceBody", ""); set("workspaceType", "reminder"); set("workspaceStatus", "open"); set("workspaceTrigger", ""); set("workspaceSessionTarget", String(buildGmNotebookRows().nextSession || ""));
+    set("workspaceNoteId", ""); set("workspaceTitle", ""); set("workspaceBody", ""); set("workspaceType", "reminder"); set("workspaceStatus", "open"); set("workspaceTrigger", ""); set("workspaceSessionTarget", String(nextGmSessionNumber() || ""));
     const pin = form.querySelector('[name="workspacePinned"]'); if (pin) pin.checked = false;
     form.dataset.editing = "false";
     form.querySelector("[data-at-workspace-editor-title]")?.replaceChildren(document.createTextNode("Quick Capture"));

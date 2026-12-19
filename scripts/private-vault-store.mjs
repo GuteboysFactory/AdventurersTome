@@ -8,11 +8,31 @@ export function createPrivateVaultStore({owner,allowed,read,write,canonical,alia
  function documents(input){check();const target=canonical(input);if(!target?.uuid||target.pack)throw Error('This Private Vault source is no longer available.');const linked=aliases(target).filter(d=>d?.uuid&&!d.pack);return {target,docs:[...new Map([target,...linked].map(d=>[d.uuid,d])).values()]};}
  const legacyId=n=>{const s=JSON.stringify([n.title,n.body??n.text,n.createdAt]);let h=2166136261;for(const c of s)h=Math.imul(h^c.charCodeAt(0),16777619);return `legacy-${(h>>>0).toString(16)}-${s.length}`;};
  function note(n,writing=false){if(!n||typeof n!=='object')throw Error('Invalid private note.');return {...clone(n),id:String(n.id||(writing?id():legacyId(n))),title:String(n.title||'GM Note'),body:String(n.body??n.text??''),type:String(n.type||'reminder'),status:n.status==='resolved'?'resolved':'open',pinned:n.pinned===true,createdAt:Number(n.createdAt)||(writing?now():0),updatedAt:Number(n.updatedAt)||(writing?now():0)};}
- function record(input){if(!allowed())return null;if(!canonical(input)?.uuid)return null;const {target,docs}=documents(input),state=data(),raw=input?.document||input,source=raw?.documentName==='JournalEntry'&&docs.some(d=>d.uuid===raw.uuid)?raw:target;const cacheKey=target.uuid+'|'+docs.map(d=>d.uuid).join('|')+'|'+source.uuid;if(state.targets.has(cacheKey))return clone(state.targets.get(cacheKey));
+ function readRecord(input,state,{target,docs}){const raw=input?.document||input,source=raw?.documentName==='JournalEntry'&&docs.some(d=>d.uuid===raw.uuid)?raw:target;const cacheKey=target.uuid+'|'+docs.map(d=>d.uuid).join('|')+'|'+source.uuid;if(state.targets.has(cacheKey))return clone(state.targets.get(cacheKey));
   const primary=state.vault.records[target.uuid],sources=primary?.notesAuthority===target.uuid?[primary]:docs.flatMap(d=>{const v=state.vault.records[d.uuid];return v?[v]:(state.legacy[key(d)]?[state.legacy[key(d)]]:[]);});
   const byId=new Map();for(const source of sources)for(const raw of source.notes||[]){const n=note(raw),k=String(raw.id||JSON.stringify([raw.title,raw.body??raw.text,raw.createdAt]));const prior=byId.get(k);if(!prior||n.updatedAt>prior.updatedAt)byId.set(k,n);}
   const notes=[...byId.values()],base=state.vault.records[source.uuid]||state.legacy[key(source)]||{},revision=JSON.stringify(notes);
   const value={...clone(base),uuid:target.uuid,documentName:target.documentName,documentId:target.id,nameSnapshot:target.name,notes,facts:clone(base.facts||[]),relations:clone(base.relations||[]),revision};state.targets.set(cacheKey,value);return clone(value);
+ }
+ function record(input){
+  if(!allowed()||!canonical(input)?.uuid)return null;
+  return readRecord(input,data(),documents(input));
+ }
+ function notesForDocuments(inputs){
+  if(!allowed())return [];
+  const stamp=owner(),state=data(),rows=[];
+  for(const document of inputs){
+   if(!canonical(document)?.uuid)continue;
+   const source=documents(document),primary=state.vault.records[source.target.uuid];
+   const notes=primary?.notesAuthority===source.target.uuid?primary.notes:null;
+   const hasNotes=notes?notes.length:source.docs.some(doc=>
+     (state.vault.records[doc.uuid]??state.legacy[key(doc)])?.notes?.length);
+   if(!hasNotes)continue;
+   const record=readRecord(document,state,source);
+   if(record.notes.length)rows.push({document,notes:record.notes});
+  }
+  check(stamp);
+  return rows;
  }
  function saveNotes(input,notes,{expectedRevision}={}){const stamp=owner();check(stamp);const targetUuid=documents(input).target.uuid;const captured=typeof notes==='function'?notes:clone(notes);
   const work=async()=>{check(stamp);const {target,docs}=documents(input);if(target.uuid!==targetUuid)throw Error('The linked identity changed. Reopen Private Vault.');const state=data(),current=record(input);if(expectedRevision!==undefined&&current.revision!==expectedRevision)throw Error('These notes changed elsewhere. Reopen Private Vault before saving.');
@@ -68,5 +88,5 @@ export function createPrivateVaultStore({owner,allowed,read,write,canonical,alia
   };
   const result=tail.then(work,work);tail=result.catch(()=>{});return result;
  }
- return Object.freeze({record,saveNotesBatch,notes:input=>record(input)?.notes||[],saveNotes,addNote:(input,n)=>{const captured=clone(n);return saveNotes(input,current=>[captured,...current]);},canonical:input=>allowed()?canonical(input):null,invalidate:()=>{memo=null;},stats:()=>({...stats}),owner,allowed});
+ return Object.freeze({record,notesForDocuments,saveNotesBatch,notes:input=>record(input)?.notes||[],saveNotes,addNote:(input,n)=>{const captured=clone(n);return saveNotes(input,current=>[captured,...current]);},canonical:input=>allowed()?canonical(input):null,invalidate:()=>{memo=null;},stats:()=>({...stats}),owner,allowed});
 }

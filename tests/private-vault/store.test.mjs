@@ -22,3 +22,19 @@ test('failed primary storage preserves both stores; failed Notebook sync preserv
 test('deleting a target prevents saving an orphan; equal display names never redirect a note',async()=>{const w=fixture();w.b.name=w.a.name;await w.store.saveNotes(w.a,[note()]);assert.deepEqual(w.store.notes(w.b),[]);w.docs.delete(w.a.uuid);await assert.rejects(async()=>w.store.saveNotes(w.a,[note()]),/no longer available/);});
 test('legacy notes missing IDs or timestamps produce stable revisions',async()=>{const w=fixture();w.seed({}, {'actor:a':{notes:[{title:'Old',text:'Old text'}]}});const before=w.store.record(w.a);w.store.invalidate();assert.equal(w.store.record(w.a).revision,before.revision);await w.store.saveNotes(w.a,before.notes,{expectedRevision:before.revision});assert.equal(w.store.notes(w.a)[0].body,'Old text');});
 test('repeated targeted reads reuse parsed data; settings changes invalidate the correct view',()=>{const w=fixture();const records=Object.fromEntries(Array.from({length:5000},(_,i)=>['Actor.'+i,{notes:[note(String(i))]}]));records['Actor.a']={notes:[note()]};w.seed(records);for(let i=0;i<1000;i++)w.store.notes(w.a);assert.equal(w.store.stats().parses,1);w.seed({'Actor.a':{notes:[note('new')]}});assert.equal(w.store.notes(w.a)[0].id,'new');assert.equal(w.store.stats().parses,2);});
+
+test('notebook batches load one Vault snapshot and preserve notes on linked sources', async () => {
+ const w=fixture();
+ w.seed({'Actor.a':{notesAuthority:'Actor.a',notes:[note('protected')]}});
+ const before=w.reads;
+ const rows=w.store.notesForDocuments([w.a,w.b,w.j]);
+ assert.deepEqual(rows.map(({document,notes})=>[document.uuid,notes[0].id]),
+  [['Actor.a','protected'],['JournalEntry.j','protected']]);
+ assert.equal(w.reads-before,2);
+ rows[0].notes[0].body='edited result';
+ assert.equal(w.store.notes(w.a)[0].body,'Private note');
+ w.allowed=false;
+ const lockedReads=w.reads;
+ assert.deepEqual(w.store.notesForDocuments([w.a,w.j]),[]);
+ assert.equal(w.reads,lockedReads);
+});

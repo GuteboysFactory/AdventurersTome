@@ -3,9 +3,10 @@ import {readFileSync} from "node:fs";
 import test from "node:test";
 import vm from "node:vm";
 import {createGenesysPrivateNpc} from "../scripts/genesys-private-npc.mjs";
+import {createGenesysPrivateAttack} from "../scripts/genesys-private-attack.mjs";
 
 const source = readFileSync(new URL("../scripts/world-system-adapter-genesys-registry.js", import.meta.url), "utf8")
-  .replace(/^import \{createGenesysPrivateNpc\} from "\.\/genesys-private-npc\.mjs";\r?\n/, "");
+  .replace(/^import \{createGenesysPrivate(?:Npc|Attack)\} from "\.\/genesys-private-(?:npc|attack)\.mjs";\r?\n/gm, "");
 
 function setup({systemId = "genesys-vtt", isGM = false} = {}) {
   const events = new Map();
@@ -24,13 +25,50 @@ function setup({systemId = "genesys-vtt", isGM = false} = {}) {
     refForDocument: actor => "actor:" + actor.id,
     openRef: async ref => { calls.push(["ref", ref]); return true; }
   };
+  const canvas = {};
   vm.runInNewContext(source, {
-    game, createGenesysPrivateNpc, ATTestAI: {assertEnabled() {}},
+    game, canvas, createGenesysPrivateNpc, createGenesysPrivateAttack, ATTestAI: {assertEnabled() {}},
     Hooks: {on: (name, callback) => events.set(name, callback), once() {}}
   });
   events.get("adventurersTomeCoreApiReady")(api);
-  return {api, game, allowed, calls, provider, setRows(value) { rows = value; }};
+  return {api, game, canvas, allowed, calls, provider, setRows(value) { rows = value; }};
 }
+
+test("private attack authorizes the active unlinked token against its source World Actor", async () => {
+  const {api, game, canvas} = setup({isGM: true});
+  const base = game.actors.get("owner"), target = game.actors.get("open");
+  target.system = {role: "pc"};
+  const scene = {id: "scene", getFlag: () => "encounter"};
+  canvas.scene = scene;
+  const actor = {uuid: "Scene.scene.Token.a.Actor.owner", isToken: true,
+    system: {role: "rival"}, token: {baseActor: base, parent: scene}};
+  const otherToken = {...actor, uuid: "Scene.scene.Token.b.Actor.owner"};
+  const actors = new Map([[actor.uuid, actor], [otherToken.uuid, otherToken], [target.uuid, target]]);
+  const init = {status:"active", activeActorRef:actor.uuid, round:1, turnNumber:1, activeActivationId:"first",
+    entries: [...actors.keys()].map(actorRef => ({actorRef, encounterStatus:"active"}))};
+  game.user.id = "gm";
+  game.world = {id: "world"};
+  game.users = {activeGM: game.user};
+  game.modules = new Map([["adventurers-tome", {active: true, version: "2.1.34-qa.18"}]]);
+  game.settings = {get: () => true};
+  game.genesysVtt = {initiative: {sceneState: () => init, resolveActorRef: ref => actors.get(ref)}};
+  api.privateVault = {allowed: () => true, notes: candidate => {
+    assert.equal(candidate, base);
+    return [{gapAttack: JSON.stringify({sourceId:"attack", visibility:"gm-private", structured:true,
+      profile:{id:"attack", name:"QA attack", skill:"Ranged", damage:8, critical:2, range:"Long", qualities:[]}})}];
+  }};
+  const request = {actorUuid:base.uuid, attackId:"attack", targetUuid:target.uuid, sceneId:scene.id,
+    encounter:"encounter", turn:"opaque Genesys turn", range:"short", mode:"secret", commandId:"one"};
+  assert.equal(api.genesys.hasCapability("privateAttackV1"), true);
+  const bridge = api.genesys.privateAttack;
+  assert.equal((await bridge.authorize(request)).status, "ok");
+  assert.equal(bridge.valid("one"), true);
+  init.activeActorRef = otherToken.uuid;
+  assert.equal(bridge.valid("one"), false);
+  assert.equal((await bridge.authorize({...request, actorUuid:actor.uuid, commandId:"two"})).status, "unavailable");
+  otherToken.token = {...otherToken.token, parent: {id:"different-scene"}};
+  assert.equal((await bridge.authorize({...request, commandId:"three"})).status, "unavailable");
+});
 
 test("only Genesys receives the bridge and capabilities track readiness and preferences", () => {
   assert.equal(setup({systemId: "realm-guard"}).api.genesys, undefined);

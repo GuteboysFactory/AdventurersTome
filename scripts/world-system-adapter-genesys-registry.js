@@ -1,7 +1,10 @@
 import {createGenesysPrivateNpc} from "./genesys-private-npc.mjs";
+import {createGenesysPrivateAttack} from "./genesys-private-attack.mjs";
 
 globalThis.ATTestAI.assertEnabled();
 const ATGR_ADAPTER_ID = "genesys-vtt-runtime-registry";
+const ATGR_MODULE = "adventurers-tome";
+const ATGR_ATTACK_TEST = "genesysPrivateAttackQa";
 
 function atGrEscape(value) {
   return String(value ?? "")
@@ -161,6 +164,47 @@ function atGrWatchPrivateNpc(invalidate) {
   };
 }
 
+function atGrAttackSession() {
+  const module = game.modules?.get(ATGR_MODULE);
+  if (game.system?.id !== "genesys-vtt" || !game.world?.id || !game.user?.id || !game.user.isGM ||
+    game.users?.activeGM?.id !== game.user.id || !module?.active || !/-qa\./.test(module.version ?? "") ||
+    !game.genesysVtt?.initiative || game.settings?.get(ATGR_MODULE, ATGR_ATTACK_TEST) !== true) return null;
+  return JSON.stringify([game.world.id, game.user.id]);
+}
+
+function atGrAttackContext(request) {
+  const scene = globalThis.canvas?.scene;
+  const initiative = game.genesysVtt?.initiative;
+  if (!scene || scene.id !== request.sceneId || !initiative ||
+    scene.getFlag("genesys-vtt", "ruleEncounterId") !== request.encounter) return null;
+  const state = initiative.sceneState(scene);
+  if (state?.status !== "active" || state.roundPhase === "end-round" || !state.activeActorRef) return null;
+  const actor = initiative.resolveActorRef(state.activeActorRef);
+  const target = initiative.resolveActorRef(request.targetUuid);
+  if (actor?.uuid !== state.activeActorRef ||
+    target?.uuid !== request.targetUuid || actor === target ||
+    [actor, target].some(doc => doc.isToken && doc.token?.parent?.id !== scene.id) ||
+    !["minion", "rival", "nemesis"].includes(actor.system?.role) || target.system?.role !== "pc" ||
+    ![actor, target].every(doc => state.entries?.some(
+      entry => entry.actorRef === doc.uuid && entry.encounterStatus === "active" && !entry.pendingRoll
+    ))) return null;
+  const vaultActor = actor.isToken ? actor.token?.baseActor ?? game.actors?.get(actor.token?.actorId) :
+    game.actors?.get(actor.id);
+  if (vaultActor?.uuid !== request.actorUuid) return null;
+  return {actor, target, vaultActor, stamp: JSON.stringify([
+    scene.id, request.encounter, state.round, state.turnNumber, state.activeActivationId, state.activeActorRef
+  ])};
+}
+
+Hooks.once("init", () => {
+  if (game.system?.id !== "genesys-vtt") return;
+  game.settings.register(ATGR_MODULE, ATGR_ATTACK_TEST, {
+    name: "Test private Genesys attacks",
+    hint: "QA world copies only. Allows the active GM to authorize private attacks through the Genesys test adapter.",
+    scope: "world", config: true, type: Boolean, default: false
+  });
+});
+
 Hooks.on("adventurersTomeCoreApiReady", api => {
   if (game.system?.id !== "genesys-vtt") return;
   const privateNpc = createGenesysPrivateNpc({
@@ -170,14 +214,28 @@ Hooks.on("adventurersTomeCoreApiReady", api => {
     resolveActor: atGrPrivateNpcActor,
     watch: atGrWatchPrivateNpc
   });
+  const privateAttack = createGenesysPrivateAttack({
+    vault: () => api.privateVault, session: atGrAttackSession, context: atGrAttackContext
+  });
+  for (const hook of ["adventurersTomePrivateNotesChanged", "adventurersTomeVaultContentChanged",
+    "adventurersTomeVaultLockChanged", "updateUser", "deleteUser", "userConnected", "updateWorld", "canvasTearDown", "closeGame"]) {
+    Hooks.on(hook, () => privateAttack.invalidate(hook));
+  }
+  Hooks.on("updateSetting", setting => {
+    if (setting?.key === ATGR_MODULE + "." + ATGR_ATTACK_TEST) privateAttack.invalidate("updateSetting");
+  });
+  globalThis.addEventListener?.("pagehide", () => privateAttack.invalidate("pagehide"));
+  globalThis.addEventListener?.("pageshow", () => privateAttack.invalidate("pageshow"));
   api.genesys = Object.freeze({
     version: 1,
     privateNpc,
+    privateAttack: privateAttack.api,
     hasCapability(name) {
       switch (name) {
         case "relationships": return Boolean(atGrRelationshipsProvider());
         case "privateNpcV1":
         case "privateCharacterProfileV2": return true;
+        case "privateAttackV1": return privateAttack.available();
         case "adversaryForge": return api.genesysAdversaries?.canOpen() === true;
         case "tokenBuilder":
         case "portrait": return typeof api.tokenBuilder?.open === "function";
