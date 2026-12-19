@@ -22,11 +22,16 @@
       {{#if gapPreview}}
       <h3>{{gapPreview.title}} · {{gapPreview.version}}</h3>
       <p>{{gapPreview.encounters.length}} encounters · {{gapPreview.maps.length}} map records. Choose which maps to install from Map Studio after importing.</p>
+      <label><input type="checkbox" name="gapRepairPrivateAttacks" {{#if busy}}disabled{{/if}}> Repair legacy private attacks in this world copy</label>
+      <p>Archives identified weapons and source copies to your Private Vault before removing them from shared documents.</p>
       <button type="button" class="at-migration-primary" data-action="importGapAdventure" {{#if busy}}disabled{{/if}}>Import Adventure</button>
       {{#if busy}}<p data-gap-progress role="status">Preparing adventure import…</p>{{/if}}
-      {{#if gapAdventure}}<p role="status"><strong>{{gapAdventure.status}}</strong> · {{gapAdventure.created}} encounters added · {{gapAdventure.reused}} reused · {{gapAdventure.actors}} character sheets ({{gapAdventure.npcProfiles}} NPC profiles without package stats) · {{gapAdventure.encounterActors}} encounter-specific sheets · {{gapAdventure.portraits}} portraits · {{gapAdventure.tokens}} token images · {{gapAdventure.maps}} maps in Map Studio · {{gapAdventure.items}} items · {{gapAdventure.references}} GM references.
+      {{#if gapAdventure}}<p role="status"><strong>{{gapAdventure.status}}</strong> · {{gapAdventure.created}} encounters added · {{gapAdventure.reused}} reused · {{gapAdventure.actors}} character sheets ({{gapAdventure.npcProfiles}} NPC profiles without package stats) · {{gapAdventure.encounterActors}} encounter-specific sheets · {{gapAdventure.talents}} talents added · {{gapAdventure.portraits}} portraits · {{gapAdventure.tokens}} token images · {{gapAdventure.maps}} maps in Map Studio · {{gapAdventure.items}} items · {{gapAdventure.references}} GM references.
         <button type="button" data-action="openGapBrief" {{#if busy}}disabled{{/if}}>Open in Tome</button>
       </p><p>{{gapAdventure.worldEntries}} entries in Tome World · {{gapAdventure.missingImages}} Actors with no complete image pair · {{gapAdventure.support}} support records · {{gapAdventure.movedDocuments}} documents moved into adventure folders · {{gapAdventure.failures.length}} import issues.</p>
+      {{#if gapAdventure.protectedTalents}}<p class="at-migration-notice">{{gapAdventure.protectedTalents}} private talents require a protected Genesys sheet view. See Private Vault for saved references and Import issues for anything that could not be saved.</p>{{/if}}
+      {{#if gapAdventure.protectedAttacks}}<p class="at-migration-notice">{{gapAdventure.protectedAttacks}} private attack definitions require secure Genesys execution. Tome keeps those profiles in Private Vault for GM review. See Import issues for records that could not be saved or repaired.</p>{{/if}}
+      {{#if gapAdventure.repairedAttackDocuments}}<p class="at-migration-notice">{{gapAdventure.repairedAttackDocuments}} legacy attack documents archived and removed from shared storage.</p>{{/if}}
       {{#each gapAdventure.notes}}<p class="at-migration-notice">{{this}}</p>{{/each}}
       {{#if gapAdventure.failures.length}}<details><summary>Import issues</summary>{{#each gapAdventure.failures}}<p>{{this}}</p>{{/each}}</details>{{/if}}
       {{/if}}

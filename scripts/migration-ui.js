@@ -233,19 +233,66 @@ import './migration-portraits.js';
     async importGapAdventure() {
       gm();
       if (game.system.id !== "genesys-vtt" || this.busy || !this.gapPreview) return;
+      const element = this.element?.[0] || this.element;
+      const repairPrivateAttacks = element?.querySelector('[name="gapRepairPrivateAttacks"]')?.checked === true;
       this.gapAdventure = null;
       return this.run(async signal => {
         const {installGapAdventure} = await import("./gap-install.mjs");
-        this.gapAdventure = await installGapAdventure(this.gapPreview, this.gapInstallEnv(signal));
+        this.gapAdventure = await installGapAdventure(this.gapPreview, this.gapInstallEnv(signal, {repairPrivateAttacks}));
       });
     }
 
-    gapInstallEnv(signal) {
+    gapInstallEnv(signal, {repairPrivateAttacks = false} = {}) {
       const worldId = game.world.id;
+      const userId = game.user.id;
       const digest = AdventurersTomeMigrationCore.digest;
       const packageId = digest(new TextEncoder().encode("gap:" + this.gapPreview.id));
-      const canWrite = () => !signal.aborted && game.user?.isGM && game.world.id === worldId && game.system.id === "genesys-vtt";
-      return {canWrite, digest,
+      const canWrite = () => !signal.aborted && game.user?.isGM && game.user.id === userId &&
+        game.world.id === worldId && game.system.id === "genesys-vtt";
+      const unlinkedTokens = new Map();
+      for (const scene of game.scenes.contents) {
+        for (const token of scene.tokens ?? []) {
+          if (token.actorLink || !token.actorId) continue;
+          const tokens = unlinkedTokens.get(token.actorId) ?? [];
+          tokens.push(token);
+          unlinkedTokens.set(token.actorId, tokens);
+        }
+      }
+      async function writeGapNotes(source, notes, metadataKey) {
+        const vault = api()?.privateVault;
+        if (!canWrite() || !vault?.allowed()) throw Error("Unlock Private Vault and reimport these records.");
+        const prior = new Map(vault.notes(source).map(note => [note.id, note]));
+        if (notes.every(note => prior.get(note.id)?.[metadataKey] === note[metadataKey] &&
+          !note.gapAttackArchive?.length)) return;
+        await vault.saveNotes(source, current => {
+          if (!canWrite()) throw Error("GM access changed.");
+          const pending = new Map(notes.map(note => [note.id, note]));
+          const updated = current.map(note => {
+            const incoming = pending.get(note.id);
+            if (!incoming) return note;
+            pending.delete(note.id);
+            const archives = new Map((note.gapAttackArchive ?? []).map(row => [row.uuid, row]));
+            for (const row of incoming.gapAttackArchive ?? []) archives.set(row.uuid, row);
+            return {...note, [metadataKey]: incoming[metadataKey],
+              ...(archives.size ? {gapAttackArchive: [...archives.values()]} : {})};
+          });
+          return [...updated, ...pending.values()];
+        });
+      }
+      return {canWrite, digest, repairPrivateAttacks,
+        hasUnlinkedAttackCopies(actor, rows) {
+          const names = new Set(rows.map(row => row.data.name));
+          return (unlinkedTokens.get(actor.id) ?? []).some(token =>
+            token.actor?.items?.some(item => item.type === "weapon" && names.has(item.name)));
+        },
+        isPrivateDocument: document => canWrite() && Number(document.ownership?.default ?? 0) === 0 &&
+          !game.users.contents.some(user => !user.isGM && document.testUserPermission(user, "LIMITED")),
+        nativeTalents() {
+          const library = game.genesysTalentLibrary;
+          return new Map((library?.protocol === "genesys-talent-library-v1" ? library.list() : []).map(row => [row.id, row]));
+        },
+        writeTalentReferences: (source, notes) => writeGapNotes(source, notes, "gapTalent"),
+        writeAttackReferences: (source, notes) => writeGapNotes(source, notes, "gapAttack"),
         get: (type, id) => ({Scene: game.scenes, Actor: game.actors, Item: game.items, JournalEntry: game.journal})[type]?.get(id),
         list: type => ({Scene: game.scenes, Actor: game.actors, Item: game.items, JournalEntry: game.journal})[type]?.contents,
         create: (type, data) => getDocumentClass(type).create(data, {keepId: true, adventurersTomeIdentityChecked: true}),

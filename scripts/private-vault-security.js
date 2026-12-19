@@ -10,7 +10,18 @@ function mergeNotes(a=[],b=[]){const out=new Map();for(const n of [...a,...b]){c
 function mergeRecord(a={},b={}){return {...b,...a,notes:mergeNotes(a.notes,b.notes),facts:[...new Map([...(a.facts||[]),...(b.facts||[])].map(v=>[JSON.stringify(v),v])).values()],relations:[...new Map([...(a.relations||[]),...(b.relations||[])].map(v=>[JSON.stringify(v),v])).values()]};}
 function mergeValues(a={},b={}){const out={...b,...a};for(const key of keys){const left=parse(a[key]),right=parse(b[key]);if(!Object.keys(right).length)continue;if(key==='migrationPrivateStateV1'){out[key]=JSON.stringify({...right,...left,imports:{...right.imports,...left.imports}});}else if(key==='gmPrivateVault'){const v={...right,...left};for(const ref of new Set([...Object.keys(left),...Object.keys(right)]))v[ref]=mergeRecord(left[ref],right[ref]);out[key]=JSON.stringify(v);}else{const records={...right.records,...left.records};for(const ref of new Set([...Object.keys(left.records||{}),...Object.keys(right.records||{})]))records[ref]=mergeRecord(left.records?.[ref],right.records?.[ref]);out[key]=JSON.stringify({...right,...left,records});}}return out;}
 let priorUnlocked=false,priorMode=null;
-function changed(){const unlocked=service?.unlocked()===true,mode=service?.status().mode;if(priorMode&&mode!==priorMode)Hooks.callAll('adventurersTomeVaultLockChanged',{unlocked:false});if(unlocked!==priorUnlocked||mode!==priorMode){priorUnlocked=unlocked;priorMode=mode;Hooks.callAll('adventurersTomeVaultLockChanged',{unlocked,mode});}globalThis.ATTestAI?.modules.get(ID)?.api?.privateVault?.invalidate();}
+function changed(){
+ const unlocked=service?.unlocked()===true,mode=service?.status().mode;
+ const accessChanged=unlocked!==priorUnlocked||mode!==priorMode;
+ globalThis.ATTestAI?.modules.get(ID)?.api?.privateVault?.invalidate();
+ if(priorMode&&mode!==priorMode)Hooks.callAll('adventurersTomeVaultLockChanged',{unlocked:false});
+ if(accessChanged){
+  priorUnlocked=unlocked;priorMode=mode;
+  Hooks.callAll('adventurersTomeVaultLockChanged',{unlocked,mode});
+ }else if(unlocked){
+  Hooks.callAll('adventurersTomeVaultContentChanged');
+ }
+}
 globalThis.AdventurersTomeVaultSecurity=Object.freeze({handles:(ns,key)=>[ID,OLD].includes(ns)&&keys.includes(key),get:key=>service?.get(key)||'{}',set:(key,value)=>{if(!service)throw Error('Private Vault is not ready.');return service.set(key,value);},unlocked:()=>service?.unlocked()===true});
 Hooks.once('init',()=>{
  nativeGet=game.settings.get.bind(game.settings);nativeSet=game.settings.set.bind(game.settings);

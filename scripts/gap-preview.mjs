@@ -149,6 +149,27 @@ export async function previewGap(file, {systemId, digest, signal} = {}) {
   const adventure = await json(manifest.entry);
   if (adventure?.id !== manifest.id || !Array.isArray(adventure.chapters)) throw Error("GAP adventure does not match its manifest.");
   const [chapters, scenes, actors, encounters] = await Promise.all(["chapters", "scenes", "actors", "encounters"].map(records));
+  const definitions = await records("talents/definitions");
+  const attacks = await records("items/actor-attacks");
+  const talentIndexPath = text(manifest.talentIndex) || "talents/index.json";
+  const talentIndex = files.has(talentIndexPath) ? await json(talentIndexPath) : null;
+  const assignments = new Map();
+  function assignTalent(actorId, reference) {
+    if (!text(actorId) || !text(reference.talentId)) return;
+    if (!assignments.has(actorId)) assignments.set(actorId, []);
+    assignments.get(actorId).push(reference);
+  }
+  for (const definition of definitions.values()) {
+    for (const actorId of definition.assignedActorIds ?? []) assignTalent(actorId, {talentId: definition.id});
+  }
+  for (const row of talentIndex?.actorTalentAssignments ?? []) assignTalent(row.actorId, row);
+  const assignmentPath = text(manifest.npcTalentContract?.index);
+  if (assignmentPath) {
+    const index = await json(assignmentPath);
+    if (!Array.isArray(index?.records)) throw Error("Invalid GAP NPC talent assignments.");
+    for (const row of index.records) assignTalent(row.actorId, row);
+  }
+  const talents = {definitions, assignments};
   const warnings = [];
   const checkedMaps = new Set();
   for (const scene of scenes.values()) {
@@ -213,9 +234,10 @@ export async function previewGap(file, {systemId, digest, signal} = {}) {
       };
     })
   };
-  reviewedSources.set(preview, {scenes, actors, encounters, read, async readResources() {
+  reviewedSources.set(preview, {scenes, actors, encounters, talents, attacks, read, async readResources() {
     const resources = [];
     for (const path of files.keys()) {
+      if (path.startsWith("items/actor-attacks/")) continue;
       const group = /^(items|journals|quests|clues|handouts|rules|tables)\//.exec(path)?.[1];
       if (!group) continue;
       if (group === "journals" && /\.md$/i.test(path)) {
@@ -228,6 +250,7 @@ export async function previewGap(file, {systemId, digest, signal} = {}) {
         const rows = Array.isArray(data) ? data : Array.isArray(data?.records) ? data.records : [data];
         for (const row of rows) {
           if (!text(row?.id)) throw Error("Missing GAP resource ID: " + path);
+          if (group === "items" && (row.attackMechanics || (row.embeddedOnly && row.ownerActorId))) continue;
           resources.push({...row, group});
         }
       }
@@ -246,7 +269,7 @@ export function getGapEncounterSource(preview, encounterId) {
   const encounter = state?.encounters.get(encounterId);
   if (!encounter) return null;
   const scene = state.scenes.get(encounter.sceneId);
-  return {encounter, scene, actors: state.actors};
+  return {encounter, scene, actors: state.actors, talents: state.talents, attacks: state.attacks};
 }
 
 export function escapeGapHtml(value) {

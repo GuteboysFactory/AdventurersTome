@@ -1,3 +1,5 @@
+import {createGenesysPrivateNpc} from "./genesys-private-npc.mjs";
+
 globalThis.ATTestAI.assertEnabled();
 const ATGR_ADAPTER_ID = "genesys-vtt-runtime-registry";
 
@@ -131,13 +133,50 @@ async function atGrListRelationships(uuid, api) {
   return [...unique.values()];
 }
 
+function atGrPrivateNpcActor(ref) {
+  const match = typeof ref?.actorUuid === "string" && /^Actor\.([^.]+)$/.exec(ref.actorUuid);
+  if (match) {
+    const actor = game.actors?.get(match[1]);
+    return ["minion", "rival", "nemesis"].includes(actor?.system?.role) && actor.uuid === ref.actorUuid ? actor : null;
+  }
+  if (typeof ref?.packId !== "string" || !ref.packId || typeof ref.sourceId !== "string" || !ref.sourceId) return null;
+  const key = JSON.stringify([ref.packId, ref.sourceId, "actor"]);
+  const matches = (game.actors?.contents ?? []).filter(actor =>
+    actor.getFlag("adventurers-tome", "gapDocument")?.key === key);
+  return matches.length === 1 ? matches[0] : null;
+}
+
+function atGrWatchPrivateNpc(invalidate) {
+  const hooks = ["adventurersTomePrivateNotesChanged", "adventurersTomeVaultContentChanged", "adventurersTomeVaultLockChanged",
+    "updateUser", "deleteUser", "updateWorld", "updateActor", "deleteActor"];
+  const listeners = hooks.map(hook => [hook, Hooks.on(hook, () => invalidate(hook))]);
+  const pagehide = () => invalidate("pagehide");
+  const pageshow = () => invalidate("pageshow");
+  window.addEventListener("pagehide", pagehide);
+  window.addEventListener("pageshow", pageshow);
+  return () => {
+    for (const [hook, id] of listeners) Hooks.off(hook, id);
+    window.removeEventListener("pagehide", pagehide);
+    window.removeEventListener("pageshow", pageshow);
+  };
+}
+
 Hooks.on("adventurersTomeCoreApiReady", api => {
   if (game.system?.id !== "genesys-vtt") return;
+  const privateNpc = createGenesysPrivateNpc({
+    vault: () => api.privateVault,
+    session: () => game.system?.id === "genesys-vtt" && game.world?.id && game.user?.id && game.user.isGM
+      ? JSON.stringify([game.world.id, game.user.id]) : null,
+    resolveActor: atGrPrivateNpcActor,
+    watch: atGrWatchPrivateNpc
+  });
   api.genesys = Object.freeze({
     version: 1,
+    privateNpc,
     hasCapability(name) {
       switch (name) {
         case "relationships": return Boolean(atGrRelationshipsProvider());
+        case "privateNpcV1": return true;
         case "adversaryForge": return api.genesysAdversaries?.canOpen() === true;
         case "tokenBuilder":
         case "portrait": return typeof api.tokenBuilder?.open === "function";

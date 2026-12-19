@@ -83,7 +83,7 @@ function queueCount() {
 }
 
 function nextSession() {
-  try { return Number(api().getGmNotebook?.()?.nextSession || 0); } catch (_e) { return 0; }
+  try { return Number(api().getGmNextSession?.() || 0); } catch (_e) { return 0; }
 }
 
 function vaultCount(ctx) {

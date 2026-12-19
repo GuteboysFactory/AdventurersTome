@@ -1,5 +1,7 @@
 import {escapeGapHtml, getGapAdventureSource, importGapAdventure} from "./gap-preview.mjs";
 import {gapDestination, prepareGapAdversary} from "./gap-materialize.mjs";
+import {embedGapTalents, planGapTalents, saveGapTalentReferences} from "./gap-talents.mjs";
+import {planGapAttacks, protectGapAttacks} from "./gap-attacks.mjs";
 
 const MODULE = "adventurers-tome";
 const roles = {minion: "Minions", rival: "Rivals", nemesis: "Nemeses"};
@@ -57,10 +59,32 @@ export async function installGapAdventure(preview, env) {
   if (!env.canWrite() || !source) throw Error("Preview the GAP again as a GM in Genesys VTT.");
   const resources = await source.readResources();
   const report = {
-    actors: 0, encounterActors: 0, maps: 0, items: 0, references: 0, portraits: 0, tokens: 0,
-    npcProfiles: 0, worldEntries: 0, movedDocuments: 0, reusedDocuments: 0, missingImages: 0, support: 0, failures: [], notes: []
+    actors: 0, encounterActors: 0, maps: 0, items: 0, talents: 0, protectedTalents: 0, references: 0, portraits: 0, tokens: 0,
+    npcProfiles: 0, worldEntries: 0, movedDocuments: 0, reusedDocuments: 0, missingImages: 0, support: 0,
+    protectedAttacks: 0, repairedAttackDocuments: 0, failures: [], notes: []
   };
   const assets = new Map(), actors = new Map(), scenes = new Map(), folders = new Map(), actorGuidance = new Map();
+  const talentPlans = new Map();
+  const attackPlans = new Map();
+  const checkedAttackActors = new Set();
+  const nativeTalents = env.nativeTalents?.();
+  function planTalents(row) {
+    if (!talentPlans.has(row.id)) {
+      const plan = planGapTalents(row, source.talents, nativeTalents);
+      for (const id of plan.missing) report.failures.push(row.name + " · missing Talent definition " + id);
+      report.protectedTalents += plan.protectedTalents;
+      talentPlans.set(row.id, plan);
+    }
+    return talentPlans.get(row.id);
+  }
+  function planAttacks(row) {
+    if (!attackPlans.has(row.id)) {
+      const plan = planGapAttacks(row, source.attacks);
+      report.protectedAttacks += plan.privateAttacks.length;
+      attackPlans.set(row.id, plan);
+    }
+    return attackPlans.get(row.id);
+  }
   const checkAccess = () => {
     if (!env.canWrite()) throw Error("Import stopped. Run it again to resume.");
   };
@@ -113,9 +137,46 @@ export async function installGapAdventure(preview, env) {
     }
     return art;
   }
+  async function attachTalents(actor, row) {
+    const plan = planTalents(row);
+    await attempt(row.name + " Talents", async () => {
+      const {created, blocked} = await embedGapTalents(actor, plan, env);
+      report.talents += created;
+      if (blocked) report.failures.push(row.name + " · Talent import requires a private Actor.");
+    });
+    await attempt(row.name + " Private Vault", () => saveGapTalentReferences(actor, plan.references, env));
+  }
+
+  async function attachAttacks(actor, row, {canonical = false} = {}) {
+    if (checkedAttackActors.has(actor.id)) return;
+    checkedAttackActors.add(actor.id);
+    const {privateAttacks} = planAttacks(row);
+    if (!privateAttacks.length) return;
+    await attempt(row.name + " protected attacks", async () => {
+      const legacyDocs = new Map();
+      if (canonical) {
+        for (const {id, definition} of privateAttacks) {
+          if (!definition) continue;
+          const item = await gapDestination(env, "Item", [preview.id, definition.id, "item"]);
+          const journal = await gapDestination(env, "JournalEntry", [preview.id, definition.id, "resource"]);
+          legacyDocs.set(id, [item.existing, journal.existing].filter(Boolean));
+        }
+      }
+      const {repaired, legacy, conflicts} = await protectGapAttacks(actor, privateAttacks, env, legacyDocs);
+      report.repairedAttackDocuments += repaired;
+      if (conflicts.length || legacy !== repaired) {
+        report.failures.push(row.name + " · Some previously imported attack documents still require repair or GM review.");
+      }
+      if (env.hasUnlinkedAttackCopies?.(actor, privateAttacks)) {
+        report.failures.push(row.name + " · Unlinked token weapons require GM review before player access.");
+      }
+    });
+  }
+
   async function installActor(row, count, scope, parts, art, profileOnly = false) {
     const dest = await gapDestination(env, "Actor", scope);
-    const data = profileOnly ? npcProfileData(row) : prepareGapAdversary(row, count);
+    const data = profileOnly ? npcProfileData(row) : prepareGapAdversary(row, count, planAttacks(row));
+    const canonical = scope.length === 3 && scope[2] === "actor";
     data.folder = await folder("Actor", parts);
     if (art.portrait) data.img = art.portrait;
     if (art.tokenImage) data.prototypeToken = {texture: {src: art.tokenImage}};
@@ -123,7 +184,10 @@ export async function installGapAdventure(preview, env) {
     if (!dest.existing) {
       env.validateActor(data);
       env.progress?.("Saving Actor · " + row.name);
-      return dest.create(data);
+      const actor = await dest.create(data);
+      await attachTalents(actor, row);
+      await attachAttacks(actor, row, {canonical});
+      return actor;
     }
     report.reusedDocuments++;
     const existing = dest.existing;
@@ -139,13 +203,15 @@ export async function installGapAdventure(preview, env) {
         ...(update.img ? {portrait: art.portrait} : {}),
         ...(update["prototypeToken.texture.src"] ? {tokenImage: art.tokenImage} : {})}});
     }
+    await attachTalents(existing, row);
+    await attachAttacks(existing, row, {canonical});
     return existing;
   }
 
   function addActorReference(row, actor) {
     const id = row.id + ":guidance";
     resources.push({group: "actor-guidance", id, title: row.name, category: "npc",
-      actorId: actor.id, subtitle: preview.title, abilities: row.abilities, talents: row.talents,
+      actorId: actor.id, subtitle: preview.title,
       location: row.homeLocation ?? row.location, links: [actor.uuid ?? "Actor." + actor.id]});
     actorGuidance.set(row.id, id);
   }
@@ -201,6 +267,10 @@ export async function installGapAdventure(preview, env) {
       }
       items.set(row.id, await dest.create(itemData(row, target)));
       report.items++;
+      if (row.importPolicy?.requiresMechanicalImport === true || row.importPolicy?.requiresAutomation === true ||
+        (row.mechanicalSpecification?.eventRules ?? []).some(rule => rule.mode === "declarative" || rule.mode === "engine")) {
+        report.failures.push(resourceTitle(row) + " · Required mechanics were not installed. Imported as a gear reference.");
+      }
     });
   }
   if (report.items) report.notes.push("Package items with descriptive rules are installed as Genesys gear references.");
@@ -311,7 +381,11 @@ export async function installGapAdventure(preview, env) {
         for (let copy = 0; copy < (group ? 1 : count); copy++) {
           const scope = [preview.id, row.id, participant.actorId, index, copy];
           const legacy = (await gapDestination(env, "Actor", scope)).existing;
-          if (legacy) await move(legacy, await folder("Actor", ["Encounter groups", row.name]));
+          if (legacy) {
+            await move(legacy, await folder("Actor", ["Encounter groups", row.name]));
+            await attachTalents(legacy, entry.row);
+            await attachAttacks(legacy, entry.row);
+          }
           const actor = legacy || (count > 1 && !entry.profileOnly ?
             await installActor(entry.row, group ? count : 1, scope, ["Encounter groups", row.name], entry.art) : entry.actor);
           if (actor !== entry.actor) report.encounterActors++;
@@ -330,6 +404,11 @@ export async function installGapAdventure(preview, env) {
       let scope;
       try { scope = JSON.parse(key); } catch { continue; }
       if (!Array.isArray(scope) || scope[0] !== preview.id) continue;
+      if (type === "Actor" && scope.length === 5 && !checkedAttackActors.has(document.id)) {
+        const association = source.actors.get(scope[2]);
+        const row = source.actors.get(association?.linkedActorId) ?? association;
+        if (row && isActor(row)) await attachAttacks(document, row);
+      }
       const root = await folder(type);
       let parent = document.folder;
       while (parent && typeof parent !== "string" && parent.id !== root) parent = parent.folder;
@@ -338,5 +417,5 @@ export async function installGapAdventure(preview, env) {
       }
     }
   }
-  return {...outcome, ...report, status: report.failures.length || report.missingImages || report.notes.length ? "PARTIAL" : "PASS"};
+  return {...outcome, ...report, status: report.failures.length || report.missingImages || report.protectedAttacks ? "PARTIAL" : "PASS"};
 }

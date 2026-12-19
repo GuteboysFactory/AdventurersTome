@@ -4842,9 +4842,13 @@ function exportFilename(mode = "portable") {
   return `adventurers-tome-${campaign}-${mode}-${date}.json`;
 }
 
-function buildGmNotebookRows() {
+function nextGmSessionNumber() {
   const latest = game.journal.contents.map((entry) => sessionDisplayMeta(entry.name).number).filter((n) => Number.isFinite(n));
-  const nextSession = (latest.length ? Math.max(...latest) : 0) + 1;
+  return (latest.length ? Math.max(...latest) : 0) + 1;
+}
+
+function buildGmNotebookRows() {
+  const nextSession = nextGmSessionNumber();
   const documents = [
     ...game.actors.contents.map((document) => ({ document, documentType: "actor" })),
     ...game.journal.contents.map((document) => ({ document, documentType: "journal" }))
@@ -9631,6 +9635,7 @@ Hooks.once("ready", async () => {
     clearImportHistory: async () => { if (!game.user.isGM) throw new Error("Only a GM can clear import history."); await globalThis.ATTestAI.settings.set(MODULE_ID, PRIVATE_IMPORT_HISTORY_SETTING, "[]"); },
     exportPortable: ({ playerSafe = false } = {}) => { if (!game.user.isGM) throw new Error("Only a GM can export Tome campaign data."); return buildPortableTomeExport({ playerSafe }); },
     exportBackup: () => { if (!game.user.isGM) throw new Error("Only a GM can export a private Tome backup."); return buildFullTomeBackup(); },
+    getGmNextSession: () => game.user.isGM ? nextGmSessionNumber() : 0,
     getGmNotebook: () => { if (!game.user.isGM) return { rows: [], nextSession: 0, stats: {} }; return buildGmNotebookRows(); },
     getRevealQueue: () => { if (!game.user.isGM) return { queued: [], recent: [], queuedCount: 0, recentCount: 0 }; return buildRevealQueueView(); },
     queueReveal: async (refKey) => { if (!game.user.isGM) throw new Error("Only a GM can queue reveals."); return queueRevealRef(refKey); },

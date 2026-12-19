@@ -2,8 +2,10 @@ import assert from "node:assert/strict";
 import {readFileSync} from "node:fs";
 import test from "node:test";
 import vm from "node:vm";
+import {createGenesysPrivateNpc} from "../scripts/genesys-private-npc.mjs";
 
-const source = readFileSync(new URL("../scripts/world-system-adapter-genesys-registry.js", import.meta.url), "utf8");
+const source = readFileSync(new URL("../scripts/world-system-adapter-genesys-registry.js", import.meta.url), "utf8")
+  .replace(/^import \{createGenesysPrivateNpc\} from "\.\/genesys-private-npc\.mjs";\r?\n/, "");
 
 function setup({systemId = "genesys-vtt", isGM = false} = {}) {
   const events = new Map();
@@ -23,7 +25,7 @@ function setup({systemId = "genesys-vtt", isGM = false} = {}) {
     openRef: async ref => { calls.push(["ref", ref]); return true; }
   };
   vm.runInNewContext(source, {
-    game, ATTestAI: {assertEnabled() {}},
+    game, createGenesysPrivateNpc, ATTestAI: {assertEnabled() {}},
     Hooks: {on: (name, callback) => events.set(name, callback), once() {}}
   });
   events.get("adventurersTomeCoreApiReady")(api);

@@ -24,6 +24,7 @@ Locate the active module through `game.modules.get("adventurers-tome")?.api`. Su
 | `api.genesys.hasCapability(name)` | Call |
 | --- | --- |
 | `relationships` | `api.genesys.listRelationships(actorUuid)` or `api.genesys.openRelationship(actorUuid, relationshipId)` |
+| `privateNpcV1` | `api.genesys.privateNpc.read(ref, section)` and `api.genesys.privateNpc.subscribe(onInvalidate)` |
 | `tokenBuilder` | `api.tokenBuilder.open(actorUuid)` |
 | `portrait` | `api.tokenBuilder.open(actorUuid, { portrait: true })` |
 | `diceVisualization` | `api.diceTable.prepareChatStage(resolvedDice, { whisper, blind, sceneId })` |
@@ -56,6 +57,28 @@ GAP import registers map records in **Campaign Tools → Adventures → Map Stud
 **Import encounter and roll sheets** creates Genesys adversary sheets with weapons and document links on the private GM brief. The GM places tokens manually when a scene is ready. Optional participants are included only when selected. A named participant without a stat block stays listed in the brief, with an import warning.
 
 Use **Goblin Raid – Initial Assault** as the joint integration fixture. It creates one Actor for the three-member Goblin Raider group. An imported weapon's numerical damage is used as its fixed value. The importer reuses Actors and journals by package identity on retry or reimport, preserving GM edits and existing Map Studio bindings.
+
+GAP talent assignments resolve by stable source ID against the package's definitions and the Genesys talent library. Explicitly public mechanical talents can be embedded on NPC Actors. Reimport adds missing talents and preserves existing items, ranks and play state. Private assignments, narrative guidance and proposed custom rules are saved to the importing GM's Private Vault. Missing definitions and a locked Vault are reported.
+
+### Private NPC API v1
+
+The bridge is available in Genesys worlds. Use `read({actorUuid}, section)` for a world NPC, or `read({packId, sourceId}, section)` for its canonical imported Actor. Read `talents`, `abilities` and `gmInstructions` separately. A successful response contains `{status: "ok", actorUuid, entries}`. Entries contain plain-text `title` and `text`, `assignmentId`, `definitionId`, optional `rank` and `enabled`, and `use` set to `manual-review` or `gm-reference`. Render the strings as text. The bridge provides no executable rules.
+
+Tome checks the active GM's own Vault before looking up an Actor. A denied or locked request returns `{status: "unavailable"}`. An authorized lookup with no matching Actor returns `{status: "not-found"}`. An authorized Actor with no entries for a section returns an empty list. Reimport an older GAP to populate the section and assignment metadata on existing Vault entries.
+
+`subscribe(onInvalidate)` returns a function that removes the local subscription. On invalidation, clear the private sections immediately and discard pending results before starting new reads. Verify the response Actor UUID before rendering. Unsubscribe when the sheet closes. Treat a missing Tome API or an unavailable response as an empty private section and keep the normal Genesys sheet usable.
+
+The RC7 Aldern Foxglove case expects two abilities and two GM instructions. Verify the authorized GM view, lock and role changes, session changes, and recipient-specific Reveals with two player clients on Foundry 13.351 and 14.371. Reveal does not grant access to this API.
+
+### Protected GAP attacks
+
+The GAP loader uses the stable attack ID and the qualities and ranks in the structured attack record. Unclassified or private profiles are saved as manual GM references and are excluded from embedded and world Items and adventure reference Journals. Explicitly public attacks require an explicitly public Actor and attack. Tome keeps damage fixed and does not add a characteristic modifier.
+
+Private attacks appear as `gm-reference` entries in `privateNpcV1.read(ref, "gmInstructions")`. The two identifier fields contain the stable attack ID. The API sends the GM's plain-text reference without returning the structured profile, the legacy archive or an executable action. Genesys must obtain a separately authorized execution path before offering these attacks in combat. Public combat outcomes must follow the selected roll mode and must omit private attack data.
+
+On a world copy, select **Repair legacy private attacks in this world copy** before reimporting. Tome saves identifiable older attack Items and source Journals to that GM's Private Vault before removing the replicated copies. The repair preserves Actors and their game state. Ambiguous weapons, concurrent edits and unlinked token copies are reported for GM review. Keep player access to the world restricted until the repair and a client review are complete.
+
+A gear-reference information notice does not change `PASS`. The receipt stays `PARTIAL` if required mechanics are unavailable, if records fail or if private attacks cannot be offered through a secure execution path.
 
 ## Adversary Forge
 

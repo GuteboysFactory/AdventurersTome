@@ -4,6 +4,9 @@ import test from "node:test";
 import {deflateRawSync} from "node:zlib";
 import {createGapEncounterBrief, importGapAdventure, previewGap} from "../scripts/gap-preview.mjs";
 import {materializeGapEncounter} from "../scripts/gap-materialize.mjs";
+import {embedGapTalents, planGapTalents, saveGapTalentReferences} from "../scripts/gap-talents.mjs";
+import {createGenesysPrivateNpc} from "../scripts/genesys-private-npc.mjs";
+import {planGapAttacks, protectGapAttacks} from "../scripts/gap-attacks.mjs";
 
 const digest = bytes => createHash("sha256").update(bytes).digest("hex");
 const options = {systemId: "genesys-vtt", digest};
@@ -14,20 +17,131 @@ const encounter = {
 };
 const bytes = value => Buffer.from(JSON.stringify(value));
 
-function fixture({prefix = "", changed = false, withMap = false, pathChecksums = false, padding = 0, withSupport = false} = {}) {
+test("private NPC bridge keeps assignments in their own sections and checks the session before looking up an NPC", async () => {
+  const npc = {id: "aldern", uuid: "Actor.aldern", visibility: "gm-private"};
+  const definitions = new Map([
+    ["infection", {name: "Ghoul Infection", visibility: "gm-private", system: {notes: "Manual note"},
+      mechanicalSpecification: {eventRules: [{operation: "review only"}]}}],
+    ["profile", {name: "Encounter Profile", visibility: "gm-private", mechanicalCategory: "GM Reference"}]
+  ]);
+  const assignments = new Map([[npc.id, [
+    {id: "assigned-infection", talentId: "infection", sourceAbilityIndex: 0, assignmentVisibility: "gm-private"},
+    {id: "assigned-profile", talentId: "profile", assignmentVisibility: "gm-private"}
+  ]]]);
+  const plan = planGapTalents(npc, {definitions, assignments});
+  assert.deepEqual(plan.items, []);
+
+  let notes;
+  await saveGapTalentReferences(npc, plan.references, {digest, canWrite: () => true,
+    writeTalentReferences: (_npc, rows) => { notes = rows; }});
+  let owner = "gm", unlocked = true, lookups = 0, reads = 0, listener;
+  const bridge = createGenesysPrivateNpc({
+    session: () => owner,
+    resolveActor: ref => { lookups++; return ref.actorUuid === npc.uuid ? npc : null; },
+    vault: () => vault,
+    watch: callback => { listener = callback; return () => { listener = null; }; }
+  });
+  const vault = {allowed: () => unlocked, notes: () => { reads++; return notes; }};
+  const ref = {actorUuid: npc.uuid};
+  assert.deepEqual(await bridge.read(ref, "abilities"), {status: "ok", actorUuid: npc.uuid, entries: [{
+    assignmentId: "assigned-infection", definitionId: "infection", title: "Ghoul Infection",
+    text: "Manual note", rank: 1, enabled: true, use: "manual-review"
+  }]});
+  assert.equal((await bridge.read(ref, "gmInstructions")).entries[0].use, "gm-reference");
+  assert.deepEqual((await bridge.read(ref, "talents")).entries, []);
+  assert.deepEqual(await bridge.read({actorUuid: "Actor.missing"}, "abilities"), {status: "not-found"});
+  const expectedLookups = lookups, expectedReads = reads;
+
+  const signals = [];
+  const unsubscribe = bridge.subscribe((...args) => signals.push(args));
+  unlocked = false;
+  listener("adventurersTomeVaultLockChanged");
+  assert.deepEqual(await bridge.read(ref, "abilities"), {status: "unavailable"});
+  unlocked = true;
+  listener("pagehide");
+  assert.deepEqual(await bridge.read(ref, "abilities"), {status: "unavailable"});
+  listener("pageshow");
+  owner = null;
+  listener("updateUser");
+  assert.deepEqual(await bridge.read(ref, "abilities"), {status: "unavailable"});
+  assert.deepEqual(await bridge.read({actorUuid: "Actor.missing"}, "abilities"), {status: "unavailable"});
+  assert.deepEqual([lookups, reads], [expectedLookups, expectedReads]);
+  assert.deepEqual(signals, [[], [], [], []]);
+  unsubscribe();
+  assert.equal(listener, null);
+});
+
+test("GAP talent assignments deduplicate across source forms and keep GM guidance off the Actor", async () => {
+  const actor = {
+    id: "npc",
+    talentRefs: ["native", "custom", "unresolved"],
+    talents: [{talentId:"native", rank:2, visibility:"public"}, {talentId:"custom",visibility:"public"}],
+    abilities: [{mechanicsRef:{talentId:"guidance"}}, {mechanicsRef:{talentId:"custom"}}],
+    items: [],
+    async createEmbeddedDocuments(_type, items) {
+      this.items.push(...items);
+      return items;
+    }
+  };
+  const catalog = {
+    definitions: new Map([
+      ["custom", {name:"Custom", mechanicalCategory:"Passive", visibility:"public",
+        system:{tier:2, rules:[{source:"must not run"}], notes:"Private mechanics"},
+        mechanicalSpecification:{eventRules:[{operation:"check-modifier"}]}}],
+      ["guidance", {name:"Encounter Profile", mechanicalCategory:"GM Reference", system:{notes:"Private story"}}]
+    ]),
+    assignments: new Map([["npc", [{talentId:"custom"}, {talentId:"guidance"}]]])
+  };
+  const native = new Map([["native", {label:"Native", ranked:true, rules:[{id:"system-rule"}]}]]);
+  const plan = planGapTalents(actor, catalog, native);
+  assert.deepEqual(plan.missing, ["unresolved"]);
+  assert.deepEqual(plan.items.map(item => [item.name, item.system.rank, item.system.rules.length, item.system.notes]),
+    [["Native", 2, 1, ""], ["Custom", 1, 0, ""]]);
+  assert.deepEqual(plan.references.map(ref => ref.notes), ["Private mechanics", "Private story"]);
+  catalog.definitions.get("custom").visibility = "gm-private";
+  const protectedPlan = planGapTalents(actor, catalog, native);
+  assert.equal(protectedPlan.protectedTalents,1);
+  assert.deepEqual(protectedPlan.items.map(item => item.name), ["Native"]);
+  assert.equal(protectedPlan.references[0].item.system.sourceId, "custom");
+  const env = {digest, canWrite:()=>true, isPrivateDocument:()=>false};
+  assert.deepEqual(await embedGapTalents(actor, plan, env), {created:0, blocked:true});
+  await assert.rejects(saveGapTalentReferences({}, plan.references, env), /Private Vault/);
+  env.isPrivateDocument = () => true;
+  assert.equal((await embedGapTalents(actor, plan, env)).created,2);
+  actor.items[0].system.rank = 3;
+  assert.equal((await embedGapTalents(actor, plan, env)).created,0);
+  assert.equal(actor.items[0].system.rank,3);
+});
+
+function fixture({prefix = "", changed = false, withMap = false, pathChecksums = false, padding = 0, withSupport = false,
+  privateAttack = false, gear = false, requireMechanics = false} = {}) {
   const files = {
     "adventure.json": bytes({id: "example", chapters: [{id: "example.chapter", title: "Chapter one"}]}),
     "actors/goblin.json": bytes({
-      id: "example.actor.goblin", name: "Goblin Raider", actorType: "minion",
+      id: "example.actor.goblin", name: "Goblin Raider", actorType: "minion", visibility: "public",
+      ...(gear ? {portrait: "assets/portraits/goblin.png", tokenImage: "assets/tokens/goblin.png"} : {}),
       characteristics: {brawn: 2, agility: 3, intellect: 1, cunning: 2, willpower: 1, presence: 1},
       woundThreshold: 5, soak: 3, defense: {melee: 0, ranged: 0}, groupSkills: ["Melee"],
-      attacks: [{name: "Dog Slicer", skill: "Melee", damage: 5, critical: 3, range: "Engaged"}]
+      attacks: [{name: "Dog Slicer", skill: "Melee", damage: 5, critical: 3, range: "Engaged", visibility: "public",
+        ...(privateAttack ? {itemRef: "example.attack.slicer"} : {})}]
     }),
     "chapters/one.json": bytes({id: "example.chapter", title: "Chapter one"}),
     "scenes/festival.json": bytes({id: "example.scene", name: "Festival Square",
       ...(withMap ? {asset: "assets/maps/festival.png"} : {}), grid: {enabled: true, calibration: "required"}}),
     "encounters/raid.json": bytes(encounter)
   };
+  if (gear) {
+    files["items/pack.json"] = bytes({id: "example.item.pack", name: "Pack", rulesText: "Description",
+      ...(requireMechanics ? {importPolicy: {requiresMechanicalImport: true}} : {})});
+    files["assets/portraits/goblin.png"] = Buffer.from("portrait");
+    files["assets/tokens/goblin.png"] = Buffer.from("token");
+  }
+  if (privateAttack) files["items/actor-attacks/slicer.json"] = bytes({
+    id: "example.attack.slicer", stableAttackId: "example.attack.slicer", ownerActorId: "example.actor.goblin",
+    name: "Dog Slicer", visibility: "gm-private", embeddedOnly: true,
+    attackProfile: {skill: "Melee", damage: 5, critical: 3, range: "Engaged", qualities: ["Vicious 1"]},
+    attackMechanics: {weaponQualities: [{id: "vicious", rank: 1}]}
+  });
   if (withSupport) {
     files["actors/support.json"] = bytes([
       {id: "example.npc.host", name: "The Innkeeper", recordKind: "support", folderCategory: "npc", role: "Host"},
@@ -263,4 +377,54 @@ test("one GAP install registers maps and creates canonical Actors, and resumes w
   assert.equal(documents.size, count);
   assert.equal(canonical.system.wounds.value, 3);
   assert.match([...env.get("JournalEntry", report.firstId).pages.values()][0].text.content, /@UUID\[JournalEntry\..+@UUID\[Actor\./);
+
+  const {status: pass, notes} = await installGapAdventure(await previewGap(fixture({gear: true}), options), env);
+  assert.equal(pass, "PASS");
+  assert.equal(notes.length, 1);
+  const missingMechanics = await installGapAdventure(await previewGap(fixture({gear: true, requireMechanics: true}), options), env);
+  assert.equal(missingMechanics.status, "PARTIAL");
+  assert.match(missingMechanics.failures.join(), /Pack · Required mechanics/);
+
+  const protectedNotes = new Map();
+  env.writeAttackReferences = async (target, rows) => protectedNotes.set(target.id, rows);
+  const protectedImport = await installGapAdventure(await previewGap(fixture({gear: true, privateAttack: true}), options), env);
+  assert.equal(protectedImport.status, "PARTIAL");
+  assert.equal(protectedImport.protectedAttacks, 1);
+  assert.equal(protectedImport.items, 1);
+  assert.equal([...documents.values()].some(doc => doc.name === "Dog Slicer"), false);
+  assert.equal(protectedNotes.get(canonical.id)[0].title, "Dog Slicer");
+});
+
+test("private attack repair archives exact legacy records before deleting them", async () => {
+  const inline = {name: "Breath", skill: "Ranged", range: "Long", damage: 12, critical: 3, itemRef: "attack.breath"};
+  const actor = {id: "dragon", visibility: "public", attacks: [inline], items: []};
+  const definition = {id: "attack.breath", ownerActorId: actor.id, name: "Breath", visibility: "gm-private",
+    attackProfile: inline, attackMechanics: {weaponQualities: [{id: "blast", rank: 8}]}};
+  const definitions = new Map([[definition.id, definition]]);
+  const planned = planGapAttacks(actor, definitions);
+  assert.deepEqual(planned.publicAttacks, []);
+  assert.deepEqual(planned.privateAttacks[0].data.qualities, [{id: "blast", rank: 8}]);
+  const deleted = [];
+  let saved;
+  const weapon = {uuid: "Actor.dragon.Item.legacy", name: "Breath", type: "weapon",
+    system: {skillId: "ranged", range: "long", damage: 12, critical: 3, equipped: false},
+    toObject() { return {name: this.name, system: {...this.system}}; },
+    async delete() { assert.ok(saved); deleted.push(this.uuid); }};
+  const journal = {uuid: "JournalEntry.legacy", toObject: () => ({text: "legacy attack"}),
+    async delete() { assert.ok(saved); deleted.push(this.uuid); }};
+  actor.items.push(weapon);
+  const legacy = new Map([[definition.id, [journal]]]);
+  const env = {digest, canWrite: () => true, repairPrivateAttacks: true,
+    writeAttackReferences: async () => { throw Error("Vault locked"); }};
+  await assert.rejects(protectGapAttacks(actor, planned.privateAttacks, env, legacy), /Vault locked/);
+  assert.deepEqual(deleted, []);
+  env.writeAttackReferences = async (_actor, notes) => { saved = notes; };
+  assert.deepEqual(await protectGapAttacks(actor, planned.privateAttacks, env, legacy),
+    {repaired: 2, legacy: 2, conflicts: []});
+  assert.deepEqual(deleted, [weapon.uuid, journal.uuid]);
+  assert.equal(saved[0].gapAttackArchive[0].data.system.equipped, false);
+  definition.visibility = "public";
+  assert.equal(planGapAttacks(actor, definitions).publicAttacks[0].qualities[0].rank, 8);
+  actor.visibility = "gm-private";
+  assert.deepEqual(planGapAttacks(actor, definitions).publicAttacks, []);
 });

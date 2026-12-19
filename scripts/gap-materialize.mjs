@@ -1,4 +1,6 @@
 import {createGapEncounterBrief, getGapEncounterSource} from "./gap-preview.mjs";
+import {embedGapTalents, planGapTalents, saveGapTalentReferences} from "./gap-talents.mjs";
+import {planGapAttacks, protectGapAttacks} from "./gap-attacks.mjs";
 
 const MODULE = "adventurers-tome";
 const CHARACTERISTICS = ["brawn", "agility", "intellect", "cunning", "willpower", "presence"];
@@ -12,7 +14,7 @@ function slug(value) {
   return typeof value === "string" ? value.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") : "";
 }
 
-export function prepareGapAdversary(source, count) {
+export function prepareGapAdversary(source, count, {publicAttacks} = planGapAttacks(source)) {
   const role = String(source.genesysRole ?? source.actorType ?? source.role ?? "").toLowerCase();
   if (!["minion", "rival", "nemesis"].includes(role)) throw Error("Unsupported Genesys Actor type: " + role);
   const characteristics = Object.fromEntries(CHARACTERISTICS.map(key => [
@@ -23,21 +25,24 @@ export function prepareGapAdversary(source, count) {
   const groupSkillIds = [...new Set((source.groupSkills ?? []).map(slug).filter(Boolean))];
   const skills = new Map(Object.entries(source.skills ?? {}).map(([key, rank]) => [slug(key), number(rank, 0, 5, "skill rank")]));
   for (const id of groupSkillIds) if (!skills.has(id)) skills.set(id, 0);
-  const attacks = (source.attacks ?? []).map(attack => {
+  const attacks = publicAttacks.map(attack => {
     const skillId = slug(attack.skill);
     const range = slug(attack.range);
     if (!skillId || !["engaged", "short", "medium", "long", "extreme"].includes(range)) throw Error("Invalid GAP weapon skill or range.");
     if (!skills.has(skillId)) skills.set(skillId, 0);
     return {
-      name: attack.name, type: "weapon",
+      name: attack.name, type: "weapon", flags: {[MODULE]: {gapAttackId: attack.id}},
       system: {
         skillId, range, damage: number(attack.damage, 0, 100, "weapon damage"),
         critical: number(attack.critical, 0, 20, "weapon critical rating"),
         damageCharacteristic: "none", equipped: true,
-        qualities: (attack.qualities ?? []).map(quality => ({
-          id: slug(typeof quality === "string" ? quality : quality.id ?? quality.name),
-          rank: typeof quality === "string" ? 1 : number(quality.rank ?? 1, 0, 100, "weapon quality rank")
-        })).filter(quality => quality.id),
+        qualities: (attack.qualities ?? []).map(quality => {
+          const legacy = typeof quality === "string" ? /^(.*?)(?:\s+(\d+))?$/.exec(quality.trim()) : null;
+          return {
+            id: slug(legacy ? legacy[1] : quality.id ?? quality.name),
+            rank: number(legacy ? Number(legacy[2] ?? 1) : quality.rank ?? 1, 0, 100, "weapon quality rank")
+          };
+        }).filter(quality => quality.id),
         notes: Array.isArray(attack.notes) ? attack.notes.join("\n") : ""
       }
     };
@@ -104,7 +109,8 @@ export async function materializeGapEncounter(preview, encounterId, choices, env
   const warnings = [];
   for (const [index, row] of (choices.installedActors?.length ? [] : source.encounter.participants ?? []).entries()) {
     if (row.optional && !choices.includeOptional) continue;
-    const actor = source.actors.get(row.actorId);
+    const association = source.actors.get(row.actorId);
+    const actor = source.actors.get(association?.linkedActorId) ?? association;
     if (!actor?.actorType) {
       warnings.push((actor?.name ?? row.actorId) + " has no Genesys stat block.");
       continue;
@@ -114,7 +120,8 @@ export async function materializeGapEncounter(preview, encounterId, choices, env
     const quantity = number(row.quantity, 1, 50, "participant quantity");
     for (let copy = 0; copy < (group ? 1 : quantity); copy++) {
       plans.push({
-        data: prepareGapAdversary(actor, group ? quantity : 1),
+        source: actor,
+        data: prepareGapAdversary(actor, group ? quantity : 1, planGapAttacks(actor, source.attacks)),
         destination: await gapDestination(env, "Actor", [...scope, row.actorId, index, copy])
       });
     }
@@ -123,8 +130,41 @@ export async function materializeGapEncounter(preview, encounterId, choices, env
   for (const plan of plans) if (!plan.destination.existing) env.validateActor(plan.data);
 
   const actors = (choices.installedActors ?? []).map(({id, name}) => ({id, name}));
+  const nativeTalents = env.nativeTalents?.();
+  const planned = new Map();
+  async function attachTalents(actor, row) {
+    if (!row) return;
+    if (!planned.has(row.id)) {
+      const talentPlan = planGapTalents(row, source.talents, nativeTalents);
+      for (const id of talentPlan.missing) warnings.push(row.name + " · missing Talent definition " + id);
+      if (talentPlan.protectedTalents) warnings.push(row.name + " · " + talentPlan.protectedTalents + " private talents require a protected Genesys sheet view.");
+      planned.set(row.id, talentPlan);
+    }
+    const {blocked} = await embedGapTalents(actor, planned.get(row.id), env);
+    if (blocked) warnings.push(row.name + " · Talent import requires a private Actor.");
+    try { await saveGapTalentReferences(actor, planned.get(row.id).references, env); }
+    catch (error) { warnings.push(row.name + " · " + error.message); }
+    const {privateAttacks} = planGapAttacks(row, source.attacks);
+    if (!privateAttacks.length) return;
+    try {
+      const {legacy, conflicts} = await protectGapAttacks(actor, privateAttacks, env);
+      warnings.push(row.name + " · Protected attacks are GM Vault references. Automated attack execution is unavailable.");
+      if (legacy || conflicts.length) warnings.push(row.name + " · Previously embedded attacks require review or repair from the adventure import.");
+    } catch (error) {
+      warnings.push(row.name + " · " + error.message);
+    }
+  }
+  for (const actor of choices.installedActors ?? []) {
+    let key;
+    try { key = JSON.parse(actor.getFlag(MODULE, "gapDocument")?.key); }
+    catch { continue; }
+    if (!Array.isArray(key) || key[0] !== preview.id) continue;
+    const association = source.actors.get(key.length === 3 ? key[1] : key[2]);
+    await attachTalents(actor, source.actors.get(association?.linkedActorId) ?? association);
+  }
   for (const plan of plans) {
     const actor = await plan.destination.create(plan.data);
+    await attachTalents(actor, plan.source);
     actors.push({id: actor.id, name: actor.name});
   }
   const brief = await createGapEncounterBrief(preview, encounterId, {
