@@ -2,7 +2,8 @@
 // inside their loops; one indivisible function may still exceed the budget.
 export function createBackgroundPacer(env){
  const now=env.now,delay=ms=>new Promise(resolve=>env.setTimeout(resolve,ms));
- let readyAt=null,lastSlice=-Infinity,lastOpportunity=-Infinity,lastInput=-Infinity,stopped=false,releaseReady,framePending=false;
+ let readyAt=null,lastSlice=-Infinity,lastOpportunity=-Infinity,lastInput=-Infinity,stopped=false,releaseReady,framePending=false,foreground=0;
+ const busy=()=>foreground>0||env.busy?.();
  const ready=new Promise(resolve=>{releaseReady=resolve;});
  const counters={waits:0,yields:0,asyncYields:0,frameOpportunities:0};
  const waitMs={},waitCounts={},callers={};
@@ -10,18 +11,18 @@ export function createBackgroundPacer(env){
  async function wait(caller='work'){
   const entered=now();await ready;record('beforeReady',now()-entered);if(stopped)throw Error('Tome background work stopped.');
   // Always cross a timer boundary: never run a backlog in one microtask turn.
-  do{const constraints=[['minimumPause',25],['startupGrace',(readyAt??now())-now()],['recentInput',lastInput+180-now()],['hidden',env.hidden?.()?1000:0],['dragging',env.busy?.()?250:0]];
+  do{const constraints=[['minimumPause',25],['startupGrace',(readyAt??now())-now()],['recentInput',lastInput+180-now()],['hidden',env.hidden?.()?1000:0],['interaction',busy()?250:0]];
    const [reason,ms]=constraints.reduce((best,row)=>row[1]>best[1]?row:best);const began=now();await delay(ms);
    const elapsed=now()-began;record(reason,Math.min(elapsed,ms));if(elapsed>ms)record('timerOverrun',elapsed-ms);
    if(stopped)throw Error('Tome background work stopped.');
-   if(now()<readyAt||now()<lastInput+180||env.hidden?.()||env.busy?.())continue;
+   if(now()<readyAt||now()<lastInput+180||env.hidden?.()||busy())continue;
    if(env.idle){const began=now();await env.idle();record('idleCallback',now()-began);}if(stopped)throw Error('Tome background work stopped.');
-  }while(now()<readyAt||now()<lastInput+180||env.hidden?.()||env.busy?.());
+  }while(now()<readyAt||now()<lastInput+180||env.hidden?.()||busy());
   lastSlice=lastOpportunity=now();counters.waits++;
   const label=['index-ready','index-launch'].includes(caller)?caller:'work';const row=callers[label]||={calls:0,elapsedMs:0};row.calls++;row.elapsedMs+=now()-entered;
  }
  async function checkpoint(){
-  const urgent=stopped||readyAt===null||now()<readyAt||now()<lastInput+180||env.hidden?.()||env.busy?.();
+  const urgent=stopped||readyAt===null||now()<readyAt||now()<lastInput+180||env.hidden?.()||busy();
   if(!urgent&&now()-lastSlice<4&&now()-lastOpportunity<32)return;
   counters.yields++;await wait();
  }
@@ -33,7 +34,12 @@ export function createBackgroundPacer(env){
   if(env.frame&&!framePending){framePending=true;env.frame(()=>{framePending=false;if(stopped)return;lastOpportunity=now();counters.frameOpportunities++;});}
  }
  function start(){if(readyAt!==null||stopped)return;readyAt=now()+3000;releaseReady();}
- return Object.freeze({start,wait,checkpoint,noteAsyncYield,interact(){lastInput=now();},stop(){stopped=true;releaseReady();},
+ function beginForeground(){
+  foreground++;
+  let released=false;
+  return ()=>{if(released)return;released=true;foreground--;lastInput=now();};
+ }
+ return Object.freeze({start,wait,checkpoint,noteAsyncYield,beginForeground,interact(){lastInput=now();},stop(){stopped=true;releaseReady();},
   status:()=>({ready:readyAt!==null,stopped,startDelayMs:3000,sliceBudgetMs:4,minimumPauseMs:25,maximumTurnMs:32,...counters,waitMs:{...waitMs},waitCounts:{...waitCounts},callers:structuredClone(callers)})});
 }
 

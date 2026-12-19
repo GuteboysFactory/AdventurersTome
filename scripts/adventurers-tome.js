@@ -546,12 +546,15 @@ function journalInSection(entry,section) {
   return flagged === section || folderLineageNames(entry.folder).some((name) => name.includes(section));
 }
 
+function journalVisibleInSection(entry, section) {
+  return journalInSection(entry, section) && canViewInTome(entry) &&
+    (section !== "world" || !isWorldPlayerCharacter(entry, [], game.users.contents, actorFromWorldUuid));
+}
+
 function sectionEntries(section) {
   const normalized = section.toLowerCase();
   return game.journal.contents
-    .filter((entry) => canViewInTome(entry))
-    .filter((entry) => normalized !== 'world' || !isWorldPlayerCharacter(entry,game.actors.contents,game.users.contents))
-    .filter((entry) => journalInSection(entry,normalized))
+    .filter(entry => journalVisibleInSection(entry, normalized))
     .sort((a, b) => a.name.localeCompare(b.name, game.i18n.lang, { numeric: true }));
 }
 
@@ -864,7 +867,7 @@ function factVisibility(value) {
   return String(value || "players").toLowerCase() === "gm" ? "gm" : "players";
 }
 
-function entryView(entry, extra = {}) {
+function entryView(entry, extra = {}, {includeAccess = true} = {}) {
   const raw = journalText(entry);
   const session = sessionDisplayMeta(entry.name);
   const flaggedSummary = String(globalThis.ATTestAI.flags(entry).getFlag(MODULE_ID, "summary") ?? "").trim();
@@ -888,7 +891,7 @@ function entryView(entry, extra = {}) {
     status,
     statusLabel: displayQuestStatus(status),
     featured: Boolean(globalThis.ATTestAI.flags(entry).getFlag(MODULE_ID, "featured")),
-    access: accessView(entry),
+    ...(includeAccess ? {access: accessView(entry)} : {}),
     ...extra
   };
 }
@@ -2352,11 +2355,18 @@ function inferWorldCategory(entry) {
   }
 }
 
-function getWorldProfile(entryOrId) {
+function getWorldProfile(entryOrId, {compact = false} = {}) {
   const entry = typeof entryOrId === "string" ? game.journal.get(entryOrId) : entryOrId;
   if (!entry) return null;
   const raw = globalThis.ATTestAI.flags(entry).getFlag(MODULE_ID, FLAGS.WORLD_PROFILE);
   const profile = raw && typeof raw === "object" ? raw : {};
+  const header = {
+    category: WORLD_CATEGORIES[String(profile.category ?? "").toLowerCase()] ? String(profile.category).toLowerCase() : inferWorldCategory(entry),
+    subtitle: String(profile.subtitle ?? "").trim(),
+    summary: String(profile.summary ?? "").trim(),
+    heroImage: String(profile.heroImage ?? "").trim()
+  };
+  if (compact) return header;
   const overlay = getPrivateOverlay(entry);
   const normalizeFact = (fact, forcedVisibility = null) => ({
     label: String(fact?.label ?? "").trim(),
@@ -2380,10 +2390,7 @@ function getWorldProfile(entryOrId) {
 
   const facts = game.user?.isGM ? [...sharedFacts, ...privateFacts] : sharedFacts.filter((fact) => fact.visibility !== "gm");
   const normalized = {
-    category: WORLD_CATEGORIES[String(profile.category ?? "").toLowerCase()] ? String(profile.category).toLowerCase() : inferWorldCategory(entry),
-    subtitle: String(profile.subtitle ?? "").trim(),
-    summary: String(profile.summary ?? "").trim(),
-    heroImage: String(profile.heroImage ?? "").trim(),
+    ...header,
     actorId: String(profile.actorId ?? "").trim(),
     syncPageId: String(profile.syncPageId ?? "").trim(),
     facts
@@ -2575,23 +2582,20 @@ async function migrateLegacyPrivateData() {
   } finally { globalThis.AdventurersTomeStartup?.end(atStartupToken); }
 }
 
-function worldEntryView(entry) {
-  const base = entryView(entry);
-  const profile = getWorldProfile(entry);
+function worldEntryView(entry, {compact = false} = {}) {
+  const base = entryView(entry, {}, {includeAccess: !compact});
+  const profile = getWorldProfile(entry, {compact});
   const meta = WORLD_CATEGORIES[profile.category] || WORLD_CATEGORIES.lore;
-  const journalFallback = stripMarkup(journalText(entry));
   const linkedActor=actorFromWorldUuid(presentationActorUuid(entry));
   const actorArtwork=canViewInTome(linkedActor)?savedActorDisplayArtwork(linkedActor):'';
+  const card = {...base, category: profile.category, categoryLabel: meta.label, icon: meta.icon,
+    subtitle: profile.subtitle, summary: profile.summary || base.summary,
+    img: actorArtwork || profile.heroImage || entry.img || null};
+  if (compact) return card;
   return {
-    ...base,
+    ...card,
     knownActorUuid: String(globalThis.ATTestAI.flags(entry).getFlag(MODULE_ID, 'knownPersonV1')?.actorUuid || ''),
-    category: profile.category,
-    categoryLabel: meta.label,
-    icon: meta.icon,
-    subtitle: profile.subtitle,
-    summary: profile.summary || base.summary,
-    body: profile.body || journalFallback,
-    img: actorArtwork || profile.heroImage || entry.img || null,
+    body: profile.body || stripMarkup(journalText(entry)),
     actorId: profile.actorId,
     syncedToJournal: Boolean(getWorldSyncPage(entry, profile)),
     heroImage: profile.heroImage,
@@ -5186,7 +5190,7 @@ function tomeViewRows(app, key, build) {
 }
 function tomeViewNeeds(tab) {
   const plans = {
-    home:['sessions','quests','world','rules','group','search'],
+    home:['sessions','quests','group'],
     sessions:['sessions','quests','world','actors','sessionDetail','analysis'],
     quests:['quests'], questDetail:['sessions','quests','world','actors','analysis'],
     group:['group'], profile:['sessions','quests','world','actors','group'],
@@ -5215,7 +5219,14 @@ class AdventurersTomeApp extends HandlebarsApplicationMixin(ApplicationV2) {
       return Promise.resolve(this);
     }
     this._atDockRefreshPending=false;
-    return super.render(options,...args);
+    const release = !this.rendered ? globalThis.AdventurersTomeBackground?.beginForeground?.() : null;
+    if (!release) return super.render(options, ...args);
+    try {
+      return Promise.resolve(super.render(options, ...args)).finally(release);
+    } catch (error) {
+      release();
+      throw error;
+    }
   }
   static DEFAULT_OPTIONS = {
     id: "adventurers-tome-app",
@@ -5626,7 +5637,12 @@ class AdventurersTomeApp extends HandlebarsApplicationMixin(ApplicationV2) {
 
     const sessions = measured("view-sessions",()=>rows("sessions",()=>sectionEntries("sessions").map((entry) => entryView(entry))));
     const quests = rows("quests",()=>sectionEntries("quests").map((entry) => entryView(entry)));
-    const world = measured("view-world",()=>rows("world",()=>sectionEntries("world").map((entry) => worldEntryView(entry))));
+    const isHome = this.activeTab === "home";
+    const compactWorld = this.activeTab === "search";
+    const world = needs.has("world") ? measured("view-world", () =>
+      tomeViewRows(this, compactWorld ? "worldSearch" : "world", () =>
+        sectionEntries("world").map(entry => worldEntryView(entry, {compact: compactWorld})))) : [];
+    const homeWorldDocuments = isHome ? measured("view-world", () => sectionEntries("world")) : [];
     const rules = rows("rules",()=>sectionEntries("rules").map((entry) => ({ ...entryView(entry), localSearchText: `${entry.name} ${stripMarkup(journalText(entry))}`.toLowerCase() })));
     const ruleIds = new Set(rules.map((rule) => rule.id));
     const ruleLinkCandidates = (needs.has("rules") ? game.journal.contents : [])
@@ -6041,12 +6057,16 @@ class AdventurersTomeApp extends HandlebarsApplicationMixin(ApplicationV2) {
       };
     };
 
+    const searchRows = {
+      session: item => searchEntry(item, {refType: "session", filterKey: "session", category: "Session", icon: "fa-book-open", action: "selectSession", meta: item.sessionNumber != null ? `Session ${item.sessionNumber}` : "Chronicle"}),
+      quest: item => searchEntry(item, {refType: "quest", filterKey: "quest", category: "Quest", icon: "fa-diamond", action: "openQuestDetail", meta: item.statusLabel || "Quest"}),
+      world: item => searchEntry(item, {refType: "world", filterKey: item.category || "lore", category: item.categoryLabel || "World", icon: item.icon || "fa-earth-europe", action: "openWorldProfile", meta: item.subtitle || item.categoryLabel || "World"}),
+      rule: item => searchEntry(item, {refType: "rule", filterKey: "rule", category: "Rule", icon: "fa-scroll", action: "openRuleDetail", meta: "Reference"}),
+      actor: item => searchEntry(item, {refType: "actor", filterKey: "character", category: "Character", icon: "fa-user", action: "openProfile", actor: true, meta: item.displayRole, img: item.img})
+    };
     const searchEntries = needs.has("search") ? [
-      ...sessions.map((item) => searchEntry(item, { refType: "session", filterKey: "session", category: "Session", icon: "fa-book-open", action: "selectSession", meta: item.sessionNumber != null ? `Session ${item.sessionNumber}` : "Chronicle" })),
-      ...quests.map((item) => searchEntry(item, { refType: "quest", filterKey: "quest", category: "Quest", icon: "fa-diamond", action: "openQuestDetail", meta: item.statusLabel || "Quest" })),
-      ...world.map((item) => searchEntry(item, { refType: "world", filterKey: item.category || "lore", category: item.categoryLabel || "World", icon: item.icon || "fa-earth-europe", action: "openWorldProfile", meta: item.subtitle || item.categoryLabel || "World" })),
-      ...rules.map((item) => searchEntry(item, { refType: "rule", filterKey: "rule", category: "Rule", icon: "fa-scroll", action: "openRuleDetail", meta: "Reference" })),
-      ...group.map((item) => searchEntry(item, { refType: "actor", filterKey: "character", category: "Character", icon: "fa-user", action: "openProfile", actor: true, meta: item.displayRole, img: item.img }))
+      ...sessions.map(searchRows.session), ...quests.map(searchRows.quest),
+      ...world.map(searchRows.world), ...rules.map(searchRows.rule), ...group.map(searchRows.actor)
     ] : [];
 
     const searchNeedle = String(this.searchQuery || '').trim().toLowerCase();
@@ -6082,7 +6102,24 @@ class AdventurersTomeApp extends HandlebarsApplicationMixin(ApplicationV2) {
     const relationshipReview = game.user.isGM && needs.has("relationships") ? relationshipApi?.review?.(this.activeTab === "campaignToolsAnalysis" ? this._analysisSourceFilter || "" : "") || [] : [];
 
     const byRefKey = new Map(searchEntries.map((entry) => [entry.refKey, entry]));
-    const favoriteEntries = favoriteRefs.map((ref) => byRefKey.get(ref)).filter(Boolean);
+    const showHomeFavorites = isHome && !settings.homeModeMinimal &&
+      settings.homeLayout.some(item => item.id === "favorites" && item.visible !== false);
+    const favoriteEntries = (isHome && !showHomeFavorites ? [] : favoriteRefs).map(ref => {
+      if (!isHome) return byRefKey.get(ref);
+      const parsed = parseTomeRefKey(ref);
+      if (!parsed) return null;
+      const {type, id} = parsed;
+      const collections = {session: sessions, quest: quests, actor: group};
+      if (Object.hasOwn(collections, type)) {
+        const item = collections[type].find(row => row.id === id);
+        return item ? searchRows[type](item) : null;
+      }
+      if (type !== "world" && type !== "rule") return null;
+      const entry = game.journal.get(id);
+      if (!entry || !journalVisibleInSection(entry, type === "rule" ? "rules" : "world")) return null;
+      return searchRows[type](type === "world" ? worldEntryView(entry, {compact: true}) :
+        entryView(entry, {}, {includeAccess: false}));
+    }).filter(Boolean);
     const recentEntries = recentRefs.map((ref) => byRefKey.get(ref)).filter(Boolean).slice(0, 8);
 
     if (selectedSession) {
@@ -6245,7 +6282,8 @@ class AdventurersTomeApp extends HandlebarsApplicationMixin(ApplicationV2) {
       latestSession,
       latestSessionDisplay: latestSession?.sessionNumber ?? latestSession?.displayTitle ?? "—",
       world,
-      homeWorld: world.slice(0, 3),
+      homeWorld: homeBlocks.some(block => block.isRecentWorld)
+        ? homeWorldDocuments.slice(0, 3).map(entry => worldEntryView(entry, {compact: true})) : [],
       homeBlocks,
       homeSidebarVisible,
       rules,
@@ -6294,7 +6332,7 @@ class AdventurersTomeApp extends HandlebarsApplicationMixin(ApplicationV2) {
       stats: {
         activeQuests: activeQuests.length,
         group: group.length,
-        world: world.length,
+        world: isHome ? homeWorldDocuments.length : world.length,
         sessions: sessions.length
       }
     }, { inplace: false });
