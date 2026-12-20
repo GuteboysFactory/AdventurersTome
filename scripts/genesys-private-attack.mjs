@@ -22,7 +22,9 @@ function storedProfile(notes, attackId, range) {
     let record;
     try { record = JSON.parse(note.gapAttack); } catch { continue; }
     if (record?.sourceId !== attackId) continue;
-    if (match || record.visibility !== "gm-private" || record.structured !== true) return null;
+    if (match || record.visibility !== "gm-private" || record.structured !== true ||
+        typeof record.reviewRequired !== "boolean" ||
+        (record.reviewRequired && note.gapAttackApproval !== note.gapAttack)) return null;
     match = record.profile;
     if (!match) return null;
   }

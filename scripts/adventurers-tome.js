@@ -5266,6 +5266,8 @@ class AdventurersTomeApp extends HandlebarsApplicationMixin(ApplicationV2) {
       selectAdventureEncounter: this._onSelectAdventureEncounter,
       createAdventureSideTrack: this._onCreateAdventureSideTrack,
       openAdventureDocument: this._onOpenAdventureDocument,
+      openGapPrivateSource: this._onOpenGapPrivateSource,
+      approveGapAttack: this._onApproveGapAttack,
       openAdventureMapStudio: this._onOpenAdventureMapStudio,
       editProfile: this._onEditProfile,
       cancelProfileEdit: this._onCancelProfileEdit,
@@ -6252,7 +6254,8 @@ class AdventurersTomeApp extends HandlebarsApplicationMixin(ApplicationV2) {
       canUseAdventures: game.user.isGM && game.system.id === "genesys-vtt",
       isCampaignToolsAdventures: game.user.isGM && game.system.id === "genesys-vtt" && this.activeTab === "campaignToolsAdventures",
       adventureWorkspace: game.user.isGM && game.system.id === "genesys-vtt" && this.activeTab === "campaignToolsAdventures"
-        ? (await import("./gap-workspace.mjs")).readAdventureWorkspace(game, this.activeAdventureEncounterId) : null,
+        ? (await import("./gap-workspace.mjs")).readAdventureWorkspace(game, this.activeAdventureEncounterId, undefined,
+          globalThis.ATTestAI.modules.get(MODULE_ID)?.api?.privateVault) : null,
       isCampaignToolsNavActive: game.user.isGM && (this.activeTab === "campaignToolsAdventures" && game.system.id === "genesys-vtt" || ["campaignToolsOverview", "campaignToolsMemory", "campaignToolsAnalysis", "campaignToolsIndex", "campaignToolsVault", "campaignToolsPeople", "campaignToolsAssistant", "campaignToolsSignals", "gmDashboard", "quickCapture", "revealQueue", "postSession"].includes(this.activeTab)),
       isCampaignToolsPage: game.user.isGM && (this.activeTab === "campaignToolsAdventures" && game.system.id === "genesys-vtt" || ["campaignToolsOverview", "campaignToolsMemory", "campaignToolsAnalysis", "campaignToolsIndex", "campaignToolsVault", "campaignToolsPeople", "campaignToolsAssistant"].includes(this.activeTab)),
       isCampaignToolsOverview: game.user.isGM && this.activeTab === "campaignToolsOverview",
@@ -7282,6 +7285,42 @@ class AdventurersTomeApp extends HandlebarsApplicationMixin(ApplicationV2) {
     });
     this.activeAdventureEncounterId = brief.id;
     await this.render({parts: ["main"]});
+  }
+
+  static async _onOpenGapPrivateSource(_event, target) {
+    if (!game.user.isGM || game.system.id !== "genesys-vtt") return;
+    const source = target.dataset.actorId ? game.actors.get(target.dataset.actorId) : game.journal.get(target.dataset.journalId);
+    if (source) await globalThis.ATTestAI.modules.get(MODULE_ID)?.api?.privateVaultUI?.open(source);
+  }
+
+  static async _onApproveGapAttack(_event, target) {
+    if (!game.user.isGM || game.system.id !== "genesys-vtt") return;
+    const vault = globalThis.ATTestAI.modules.get(MODULE_ID)?.api?.privateVault;
+    const actor = game.actors.get(target.dataset.actorId);
+    if (!actor || !vault?.allowed()) return;
+    const {attackDrafts} = await import("./gap-trueblood.mjs");
+    const id = target.dataset.noteId;
+    const draft = attackDrafts(vault, actor).find(row => row.id === id);
+    if (!draft) return;
+    const owner = vault.owner(), snapshot = vault.notes(actor).find(note => note.id === id)?.gapAttack;
+    const approve = !draft.approved;
+    const yes = await foundry.applications.api.DialogV2.confirm({
+      window: {title: approve ? "Approve protected attack" : "Revoke protected attack approval"},
+      content: approve ? "<p>Record approval for this version of the attack. This NPC needs protected Genesys stats before the attack can run.</p>"
+        : "<p>Return this attack to a manual GM reference?</p>"
+    });
+    if (!yes || !vault.allowed() || vault.owner() !== owner) return;
+    try {
+      await vault.saveNotes(actor, current => {
+        if (!snapshot || !current.some(note => note.id === id && note.gapAttack === snapshot)) {
+          throw Error("The draft changed. Reopen Adventures and review it again.");
+        }
+        return current.map(note => note.id === id ? {...note, gapAttackApproval: approve ? snapshot : null} : note);
+      });
+      if (this.activeTab === "campaignToolsAdventures") await this.render({parts: ["main"]});
+    } catch (error) {
+      ui.notifications.warn(error.message);
+    }
   }
 
   static async _onOpenAdventureDocument(_event, target) {
@@ -9847,9 +9886,9 @@ for (const hook of ["adventurersTomeVaultLockChanged", "adventurersTomePrivateNo
   Hooks.on(hook, () => {
     if (game.system?.id !== "genesys-vtt" || !tomeApp?.rendered) return;
     if (!game.user?.isGM || !globalThis.ATTestAI.modules.get(MODULE_ID)?.api?.privateVault?.allowed()) {
-      tomeApp.element?.querySelectorAll("[data-gap-private-biography]").forEach(node => node.remove());
+      tomeApp.element?.querySelectorAll("[data-gap-private-biography], [data-gap-private-extension]").forEach(node => node.remove());
     }
-    if (["profile", "worldProfile"].includes(tomeApp.activeTab)) scheduleTomeRefresh();
+    if (["profile", "worldProfile", "campaignToolsAdventures"].includes(tomeApp.activeTab)) scheduleTomeRefresh();
   });
 }
 

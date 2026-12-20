@@ -319,7 +319,7 @@ test("whole-adventure import keeps chapter metadata and reuses encounter briefs"
   const oldMarker = brief.getFlag("adventurers-tome", "gapEncounter");
   await brief.setFlag("adventurers-tome", "gapEncounter", {...oldMarker, chapterId: "", chapterTitle: ""});
   const pages = brief.pages;
-  assert.deepEqual(await importGapAdventure(plan, env), {created: 0, reused: 1, firstId: first.firstId});
+  assert.deepEqual(await importGapAdventure(plan, env), {created: 0, reused: 1, firstId: first.firstId, adventureId: first.adventureId});
   assert.deepEqual(brief.getFlag("adventurers-tome", "gapEncounter"), oldMarker);
   assert.equal(brief.pages, pages);
   assert.equal(docs.size, 2);

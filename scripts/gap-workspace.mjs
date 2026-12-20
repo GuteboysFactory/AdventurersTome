@@ -1,3 +1,5 @@
+import {attackDrafts} from "./gap-trueblood.mjs";
+
 const ID = "adventurers-tome";
 
 export function isGapSourceJournal(journal) {
@@ -104,10 +106,11 @@ function documentLinks(journal, game) {
     journals: links.filter(link => link.type === "JournalEntry"), items: links.filter(link => link.type === "Item")};
 }
 
-export function readAdventureWorkspace(game, selectedId, Parser) {
+export function readAdventureWorkspace(game, selectedId, Parser, vault) {
   if (!canUseAdventures(game)) return null;
   const groups = new Map();
   const records = new Map();
+  const encountersBySource = new Map();
   for (const journal of game.journal.contents) {
     const marker = journal.getFlag(ID, "gapAdventure");
     if (!marker?.id || !Array.isArray(marker.chapters)) continue;
@@ -132,6 +135,7 @@ export function readAdventureWorkspace(game, selectedId, Parser) {
     group.chapters.set(chapterId, chapter);
     const row = {id: journal.id, name: journal.name, status: marker.status, order: Number.isInteger(marker.order) ? marker.order : Infinity};
     (marker.sideTrack ? chapter.sideTracks : chapter.encounters).push(row);
+    if (!marker.sideTrack) encountersBySource.set(marker.key, row);
     records.set(journal.id, {
       id: journal.id, name: journal.name, title: group.title, chapter: chapter.title, sideTrack: marker.sideTrack === true, sections: brief.sections
     });
@@ -153,6 +157,26 @@ export function readAdventureWorkspace(game, selectedId, Parser) {
       reference: true, referenceText: body.querySelector("pre")?.textContent ?? ""});
   }
 
+  if (vault?.allowed()) for (const group of groups.values()) {
+    const source = game.journal.get(group.mapStudioJournalId);
+    if (!source) continue;
+    const notes = vault.notes(source).filter(note => note.gapTrueblood?.packId === group.id);
+    for (const note of notes) {
+      const row = note.gapTrueblood;
+      if (row.kind === "actor") {
+        const uuid = /^Actor\.([a-zA-Z0-9]+)$/.exec(row.actorUuid);
+        const actor = uuid && game.actors.get(uuid[1]);
+        if (actor) (group.privateActors ??= []).push({id: actor.id, name: note.title, attacks: attackDrafts(vault, actor)});
+        continue;
+      }
+      if (!["story", "guide"].includes(row.kind)) continue;
+      const chapter = group.chapters.get(row.chapterId);
+      if (!chapter) continue;
+      const anchors = (row.anchors ?? []).map(key => encountersBySource.get(JSON.stringify([group.id, key]))).filter(Boolean);
+      (chapter.privateStory ??= []).push({title: note.title, body: note.body, anchors, guide: row.kind === "guide"});
+    }
+    group.hasPrivateVault = notes.length > 0;
+  }
   const adventures = [...groups.values()].sort((a, b) => a.title.localeCompare(b.title)).map(group => ({
     ...group, chapters: [...group.chapters.values()].map(chapter => ({
       ...chapter, encounters: chapter.encounters.sort((a, b) => a.order - b.order || a.name.localeCompare(b.name))

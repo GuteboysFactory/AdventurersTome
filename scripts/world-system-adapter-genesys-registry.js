@@ -136,7 +136,7 @@ async function atGrListRelationships(uuid, api) {
   return [...unique.values()];
 }
 
-function atGrPrivateNpcActor(ref) {
+function atGrPrivateNpcActor(ref, vault) {
   const match = typeof ref?.actorUuid === "string" && /^Actor\.([^.]+)$/.exec(ref.actorUuid);
   if (match) {
     const actor = game.actors?.get(match[1]);
@@ -146,7 +146,12 @@ function atGrPrivateNpcActor(ref) {
   const key = JSON.stringify([ref.packId, ref.sourceId, "actor"]);
   const matches = (game.actors?.contents ?? []).filter(actor =>
     actor.getFlag("adventurers-tome", "gapDocument")?.key === key);
-  return matches.length === 1 ? matches[0] : null;
+  if (matches.length) return matches.length === 1 ? matches[0] : null;
+  if (!vault?.allowed()) return null;
+  const marker = game.journal?.find(document => document.getFlag(ATGR_MODULE, "gapAdventure")?.id === ref.packId);
+  const privateRows = marker ? vault.notes(marker).filter(note => note.gapTrueblood?.kind === "actor" &&
+    note.gapTrueblood.packId === ref.packId && note.gapTrueblood.sourceId === ref.sourceId) : [];
+  return privateRows.length === 1 ? atGrPrivateNpcActor({actorUuid: privateRows[0].gapTrueblood.actorUuid}) : null;
 }
 
 function atGrWatchPrivateNpc(invalidate) {
@@ -190,7 +195,8 @@ function atGrAttackContext(request) {
     ))) return null;
   const vaultActor = actor.isToken ? actor.token?.baseActor ?? game.actors?.get(actor.token?.actorId) :
     game.actors?.get(actor.id);
-  if (vaultActor?.uuid !== request.actorUuid) return null;
+  if (vaultActor?.uuid !== request.actorUuid ||
+    vaultActor?.getFlag?.(ATGR_MODULE, "gapProtectedNpc") === true) return null;
   return {actor, target, vaultActor, stamp: JSON.stringify([
     scene.id, request.encounter, state.round, state.turnNumber, state.activeActivationId, state.activeActorRef
   ])};
@@ -211,7 +217,7 @@ Hooks.on("adventurersTomeCoreApiReady", api => {
     vault: () => api.privateVault,
     session: () => game.system?.id === "genesys-vtt" && game.world?.id && game.user?.id && game.user.isGM
       ? JSON.stringify([game.world.id, game.user.id]) : null,
-    resolveActor: atGrPrivateNpcActor,
+    resolveActor: ref => atGrPrivateNpcActor(ref, api.privateVault),
     watch: atGrWatchPrivateNpc
   });
   const privateAttack = createGenesysPrivateAttack({

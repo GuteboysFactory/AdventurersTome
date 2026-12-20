@@ -964,6 +964,14 @@
         <section class="at-adventure-group">
           <h2>{{title}}</h2>
           {{#if mapStudioJournalId}}<button type="button" class="at-secondary" data-action="openAdventureMapStudio" data-journal-id="{{mapStudioJournalId}}"><i class="fa-solid fa-map" aria-hidden="true"></i> Map Studio</button>{{/if}}
+          {{#if hasPrivateVault}}<div data-gap-private-extension>
+            <button type="button" class="at-secondary" data-action="openGapPrivateSource" data-journal-id="{{mapStudioJournalId}}">Open private adventure references</button>
+            {{#each privateActors}}<details><summary>{{name}}</summary>
+              <button type="button" class="at-secondary" data-action="openGapPrivateSource" data-actor-id="{{id}}">Private notes and artwork</button>
+              {{#each attacks}}<div><span>{{title}}</span>
+                <button type="button" class="at-secondary" data-action="approveGapAttack" data-actor-id="{{../id}}" data-note-id="{{id}}">{{#if approved}}Revoke approval{{else}}Approve attack{{/if}}</button></div>{{/each}}
+            </details>{{/each}}
+          </div>{{/if}}
           {{#each chapters}}
           <details class="at-adventure-chapter" open>
             <summary><strong>{{title}}</strong>{{#if planned}} <small>Planned</small>{{/if}}</summary>
@@ -972,6 +980,12 @@
             {{/each}}
             {{#if references.length}}<details><summary>Chapter references</summary>
               {{#each references}}<button type="button" class="at-adventure-entry" data-action="selectAdventureEncounter" data-journal-id="{{id}}">{{name}}</button>{{/each}}
+            </details>{{/if}}
+            {{#if privateStory.length}}<details data-gap-private-extension><summary>Private story and guides</summary>
+              {{#each privateStory}}<details><summary>{{title}}</summary>
+                <p style="white-space: pre-wrap">{{body}}</p>
+                {{#each anchors}}<button type="button" class="at-secondary" data-action="selectAdventureEncounter" data-journal-id="{{id}}">{{name}}</button>{{/each}}
+              </details>{{/each}}
             </details>{{/if}}
             {{#if sideTracks.length}}<h3>Side tracks</h3>{{/if}}
             {{#each sideTracks}}

@@ -1,3 +1,4 @@
+import {readGapTrueblood, TRUEBLOOD_INDEX} from "./gap-trueblood.mjs";
 import {readGapCharacterProfiles} from "./gap-character-profiles.mjs";
 
 const MAX_ARCHIVE = 512 * 1024 * 1024;
@@ -205,6 +206,8 @@ export async function previewGap(file, {systemId, digest, signal} = {}) {
 
   const characterProfiles = await readGapCharacterProfiles(manifest.characterProfileContract, files.keys(), json, actors);
   warnings.push(...characterProfiles.issues);
+  const trueblood = files.has(TRUEBLOOD_INDEX) ? await readGapTrueblood(json, actors, chapters, encounters) : null;
+  if (trueblood) warnings.push("Trueblood story, draft attacks and future artifact use protected GM storage. Artifact activation requires Genesys owner binding.");
   const campaignInfo = {campaignTitle: text(manifest.title)};
   const presentation = adventure.campaignPresentation;
   if (["public", "player-public"].includes(presentation?.visibility) &&
@@ -248,7 +251,7 @@ export async function previewGap(file, {systemId, digest, signal} = {}) {
       };
     })
   };
-  reviewedSources.set(preview, {scenes, actors, encounters, talents, attacks, characterProfiles, read, async readResources() {
+  reviewedSources.set(preview, {scenes, actors, encounters, talents, attacks, characterProfiles, trueblood, read, async readResources() {
     const resources = [];
     for (const path of files.keys()) {
       if (path.startsWith("items/actor-attacks/")) continue;
@@ -258,7 +261,8 @@ export async function previewGap(file, {systemId, digest, signal} = {}) {
         const content = decoder.decode(await read(path, MAX_JSON));
         const title = /^#\s+(.+)$/m.exec(content)?.[1] ?? path;
         const matchingChapters = adventure.chapters.filter(chapter => title.includes(chapter.title));
-        resources.push({group, id: path, title, content, chapterId: matchingChapters.length === 1 ? matchingChapters[0].id : ""});
+        resources.push({group, id: path, title, content, chapterId: matchingChapters.length === 1 ? matchingChapters[0].id : "",
+          ...(trueblood && /^#### Optional Trueblood encounter\b/m.test(content) ? {protectedGuide: true} : {})});
       } else if (path.endsWith(".json")) {
         const data = await json(path);
         const rows = Array.isArray(data) ? data : Array.isArray(data?.records) ? data.records : [data];
@@ -368,7 +372,7 @@ export async function registerGapAdventure(preview, env) {
 }
 
 export async function importGapAdventure(preview, env) {
-  await registerGapAdventure(preview, env);
+  const adventureId = await registerGapAdventure(preview, env);
   let created = 0, reused = 0, firstId;
   for (const encounter of preview.encounters) {
     const result = await createGapEncounterBrief(preview, encounter.id, env);
@@ -378,5 +382,5 @@ export async function importGapAdventure(preview, env) {
     else created++;
     env.progress?.(created + reused, preview.encounters.length);
   }
-  return {created, reused, firstId};
+  return {created, reused, firstId, adventureId};
 }

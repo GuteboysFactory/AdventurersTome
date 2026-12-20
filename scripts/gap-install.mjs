@@ -3,6 +3,7 @@ import {gapDestination, prepareGapAdversary} from "./gap-materialize.mjs";
 import {embedGapTalents, planGapTalents, saveGapTalentReferences} from "./gap-talents.mjs";
 import {planGapAttacks, protectGapAttacks} from "./gap-attacks.mjs";
 
+import {gapTruebloodNote} from "./gap-trueblood.mjs";
 import {gapCharacterProfileNotes} from "./gap-character-profiles.mjs";
 
 const MODULE = "adventurers-tome";
@@ -59,11 +60,14 @@ function itemData(row, folder) {
 export async function installGapAdventure(preview, env) {
   const source = getGapAdventureSource(preview);
   if (!env.canWrite() || !source) throw Error("Preview the GAP again as a GM in Genesys VTT.");
-  const resources = await source.readResources();
+  const allResources = await source.readResources();
+  const resources = allResources.filter(row => !row.protectedGuide);
+  const trueblood = source.trueblood;
   const report = {
     actors: 0, encounterActors: 0, maps: 0, items: 0, talents: 0, protectedTalents: 0, references: 0, portraits: 0, tokens: 0,
     npcProfiles: 0, worldEntries: 0, movedDocuments: 0, reusedDocuments: 0, missingImages: 0, support: 0,
-    characterProfiles: 0, characterIntroductions: 0,
+    characterProfiles: 0, characterIntroductions: 0, privateStoryBeats: 0, privateArtwork: 0,
+    protectedExtensionPending: Boolean(trueblood),
     protectedAttacks: 0, repairedAttackDocuments: 0, failures: [], notes: []
   };
   const assets = new Map(), actors = new Map(), scenes = new Map(), folders = new Map(), actorGuidance = new Map();
@@ -128,6 +132,7 @@ export async function installGapAdventure(preview, env) {
     catch (error) { assets.delete(path); throw error; }
   }
   async function actorArt(row) {
+    if (trueblood?.actorIds.has(row.id)) return {};
     if (!row.portrait || !row.tokenImage) report.missingImages++;
     const art = {};
     for (const [field, kind, counter] of [["portrait", "portraits", "portraits"], ["tokenImage", "tokens", "tokens"]]) {
@@ -140,9 +145,9 @@ export async function installGapAdventure(preview, env) {
     }
     return art;
   }
-  async function attachTalents(actor, row) {
+  async function attachTalents(actor, row, protectedIdentity = false) {
     const plan = planTalents(row);
-    await attempt(row.name + " Talents", async () => {
+    if (!protectedIdentity) await attempt(row.name + " Talents", async () => {
       const {created, blocked} = await embedGapTalents(actor, plan, env);
       report.talents += created;
       if (blocked) report.failures.push(row.name + " · Talent import requires a private Actor.");
@@ -177,18 +182,21 @@ export async function installGapAdventure(preview, env) {
   }
 
   async function installActor(row, count, scope, parts, art, profileOnly = false) {
-    const dest = await gapDestination(env, "Actor", scope);
-    const data = profileOnly ? npcProfileData(row) : prepareGapAdversary(row, count, planAttacks(row));
+    const protectedIdentity = trueblood?.actorIds.has(row.id) === true;
+    const dest = await gapDestination(env, "Actor", scope, {protectedIdentity});
+    const data = protectedIdentity ? {name: "Private NPC", type: "character", ownership: {default: 0}, items: [], system: {role: "rival"}} :
+      profileOnly ? npcProfileData(row) : prepareGapAdversary(row, count, planAttacks(row));
     const canonical = scope.length === 3 && scope[2] === "actor";
-    data.folder = await folder("Actor", parts);
+    data.folder = await folder("Actor", protectedIdentity ? ["NPC"] : parts);
     if (art.portrait) data.img = art.portrait;
     if (art.tokenImage) data.prototypeToken = {texture: {src: art.tokenImage}};
-    data.flags = {[MODULE]: {gapActorArt: art, ...(profileOnly ? {gapNpcProfile: true} : {})}};
+    data.flags = {[MODULE]: {gapActorArt: art, ...(profileOnly ? {gapNpcProfile: true} : {}),
+      ...(protectedIdentity ? {gapProtectedNpc: true} : {})}};
     if (!dest.existing) {
       env.validateActor(data);
       env.progress?.("Saving Actor · " + row.name);
       const actor = await dest.create(data);
-      await attachTalents(actor, row);
+      await attachTalents(actor, row, protectedIdentity);
       await attachAttacks(actor, row, {canonical});
       return actor;
     }
@@ -203,10 +211,10 @@ export async function installGapAdventure(preview, env) {
     if (Object.keys(update).length) {
       checkAccess();
       await existing.update({...update, ["flags." + MODULE + ".gapActorArt"]: {...previous,
-        ...(update.img ? {portrait: art.portrait} : {}),
-        ...(update["prototypeToken.texture.src"] ? {tokenImage: art.tokenImage} : {})}});
+        ...(update.img ? {portrait: art.portrait ?? ""} : {}),
+        ...(update["prototypeToken.texture.src"] ? {tokenImage: art.tokenImage ?? ""} : {})}});
     }
-    await attachTalents(existing, row);
+    await attachTalents(existing, row, protectedIdentity);
     await attachAttacks(existing, row, {canonical});
     return existing;
   }
@@ -225,7 +233,7 @@ export async function installGapAdventure(preview, env) {
       const art = await actorArt(row);
       const actor = await installActor(row, 1, [preview.id, row.id, "actor"], actorFolders(row, preview.title), art);
       actors.set(row.id, {actor, row, art});
-      addActorReference(row, actor);
+      if (!trueblood?.actorIds.has(row.id)) addActorReference(row, actor);
       report.actors++;
     });
   }
@@ -443,8 +451,60 @@ export async function installGapAdventure(preview, env) {
       }
     }
   }
+  if (trueblood) {
+    await attempt("Trueblood Private Vault", async () => {
+      if (!env.writeTrueblood) throw Error("Unlock Private Vault to store the Trueblood extension.");
+      const journal = env.get("JournalEntry", outcome.adventureId);
+      const note = (row, kind, body, title, meta) => gapTruebloodNote(preview.id, row, kind, body, title, meta);
+      const figures = [...trueblood.actorIds].map(id => actors.get(id)).filter(Boolean);
+      if (figures.length !== trueblood.actorIds.size) report.failures.push("Some private Trueblood Actors were unavailable.");
+      const adventureNotes = trueblood.story.map(row => note(row, "story",
+        [row.when, row.gmText, row.skipOrDefer && "If skipped: " + row.skipOrDefer].filter(Boolean).join("\n\n"),
+        row.title, {chapterId: row.chapterId, anchors: row.anchorIds}));
+      const reference = (row, title) => note(row, "reference", JSON.stringify(row, null, 2), title);
+      for (const row of allResources.filter(item => item.protectedGuide)) {
+        const prior = await gapDestination(env, "JournalEntry", [preview.id, row.id, "resource"]);
+        if ([...(prior.existing?.pages?.values() ?? [])].some(page => /#### Optional Trueblood encounter\b/.test(page.text?.content ?? ""))) {
+          report.failures.push(row.title + " · Review the earlier journal copy with protected text.");
+        }
+        adventureNotes.push(note(row, "guide", row.content, row.title, {chapterId: row.chapterId}));
+      }
+      adventureNotes.push(reference(trueblood.progression, "Gute Trueblood progression"),
+        reference(trueblood.catalog, "Trueblood mechanical references"),
+        reference(trueblood.artifact, "Trueblood Sword · future artifact"),
+        reference(trueblood.attack, "Trueblood Sword · future attack"),
+        reference(trueblood.binding, "Trueblood Sword · owner binding"));
+      const updated = [{document: journal, notes: adventureNotes}];
+      async function protectArt(document, row, path, kind, title) {
+        if (!path) return;
+        const id = row.id + ":" + kind;
+        const attachment = note({id}, "artwork", "", title);
+        const saved = await attempt(title, async () => {
+          if (!env.prepareTruebloodArt) throw Error("Private artwork storage is unavailable.");
+          attachment.attachments = [await env.prepareTruebloodArt(document, attachment.id, path,
+            await source.read(path, 8 * 1024 * 1024), title)];
+          attachment.gapTrueblood.artworkId = attachment.attachments[0].id;
+          return attachment;
+        });
+        if (saved) {
+          updated.find(entry => entry.document === document).notes.push(saved);
+          report.privateArtwork++;
+        }
+      }
+      for (const {actor, row} of figures) {
+        adventureNotes.push(note(row, "actor", "", row.name, {actorUuid: actor.uuid}));
+        updated.push({document: actor, notes: [reference(row, row.name + " · Private NPC source")]});
+        await protectArt(actor, row, row.portrait, "portrait", row.name + " · Portrait");
+        await protectArt(actor, row, row.tokenImage, "token", row.name + " · Token");
+      }
+      await protectArt(journal, trueblood.artifact, trueblood.artifact.assetPath, "item-image", "Trueblood Sword · Artwork");
+      await env.writeTrueblood(updated);
+      report.privateStoryBeats = trueblood.story.length;
+    });
+    report.notes.push("Trueblood NPCs use neutral Actor placeholders. Private stats and the future sword require a protected Genesys runtime.");
+  }
   if (env.applyCampaignInfo) {
     report.campaignInfoUpdated = await attempt("Campaign Info", () => env.applyCampaignInfo(preview.campaignInfo));
   }
-  return {...outcome, ...report, status: report.failures.length || report.missingImages || report.protectedAttacks || report.characterIntroductions ? "PARTIAL" : "PASS"};
+  return {...outcome, ...report, status: report.failures.length || report.missingImages || report.protectedAttacks || report.characterIntroductions || report.protectedExtensionPending ? "PARTIAL" : "PASS"};
 }

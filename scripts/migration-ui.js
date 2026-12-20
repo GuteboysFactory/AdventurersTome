@@ -314,6 +314,29 @@ import './migration-portraits.js';
           })));
           if (!result.legacySynced) throw Error("Private Vault saved the profiles. GM Notebook synchronization needs to be retried.");
         },
+        async prepareTruebloodArt(document, noteId, path, bytes, title) {
+          const vault = api()?.privateVault;
+          if (!canWrite() || !vault?.allowed()) throw Error("Unlock Private Vault before importing artwork.");
+          const sourceHash = await digest(bytes);
+          const note = vault.notes(document).find(entry => entry.id === noteId);
+          const prior = note?.attachments?.find(ref => ref.id === note.gapTrueblood?.artworkId);
+          if (prior?.sourceHash === sourceHash && prior.recipientOnly && prior.vaultData) return prior;
+          const type = /\.png$/i.test(path) ? "image/png" : /\.jpe?g$/i.test(path) ? "image/jpeg" : "image/webp";
+          const ref = await api().privateVaultMedia.prepareRecipientImage(new File([bytes], "gap-image", {type}));
+          return {...ref, caption: title, sourceHash};
+        },
+        async writeTrueblood(updates) {
+          const vault = api()?.privateVault;
+          if (!canWrite() || !vault?.allowed()) throw Error("Unlock Private Vault before importing private Trueblood records.");
+          const {mergeGapTruebloodNotes} = await import("./gap-trueblood.mjs");
+          const result = await vault.saveNotesBatch(updates.map(({document, notes}) => ({
+            source: document, update(current) {
+              if (!canWrite()) throw Error("GM access changed.");
+              return mergeGapTruebloodNotes(current, notes);
+            }
+          })));
+          if (!result.legacySynced) throw Error("Private Vault saved the records. GM Notebook synchronization needs to be retried.");
+        },
         writeTalentReferences: (source, notes) => writeGapNotes(source, notes, "gapTalent"),
         writeAttackReferences: (source, notes) => writeGapNotes(source, notes, "gapAttack"),
         get: (type, id) => ({Scene: game.scenes, Actor: game.actors, Item: game.items, JournalEntry: game.journal})[type]?.get(id),

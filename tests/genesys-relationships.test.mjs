@@ -54,7 +54,7 @@ test("private attack authorizes the active unlinked token against its source Wor
   game.genesysVtt = {initiative: {sceneState: () => init, resolveActorRef: ref => actors.get(ref)}};
   api.privateVault = {allowed: () => true, notes: candidate => {
     assert.equal(candidate, base);
-    return [{gapAttack: JSON.stringify({sourceId:"attack", visibility:"gm-private", structured:true,
+    return [{gapAttack: JSON.stringify({sourceId:"attack", visibility:"gm-private", structured:true, reviewRequired:false,
       profile:{id:"attack", name:"QA attack", skill:"Ranged", damage:8, critical:2, range:"Long", qualities:[]}})}];
   }};
   const request = {actorUuid:base.uuid, attackId:"attack", targetUuid:target.uuid, sceneId:scene.id,

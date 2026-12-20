@@ -65,13 +65,16 @@ export function prepareGapAdversary(source, count, {publicAttacks} = planGapAtta
   };
 }
 
-export async function gapDestination(env, type, scope) {
-  const key = JSON.stringify(scope);
-  const id = (await env.digest(new TextEncoder().encode(key))).slice(0, 16);
+export async function gapDestination(env, type, scope, {protectedIdentity = false} = {}) {
+  const sourceKey = JSON.stringify(scope);
+  const id = (await env.digest(new TextEncoder().encode(sourceKey))).slice(0, 16);
+  const key = protectedIdentity ? JSON.stringify([scope[0], id, "protected-actor"]) : sourceKey;
   function get() {
     const document = env.get(type, id);
     if (!document) return null;
-    if (document.getFlag(MODULE, "gapDocument")?.key !== key) throw Error("The GAP destination ID is already in use.");
+    const existingKey = document.getFlag(MODULE, "gapDocument")?.key;
+    if (protectedIdentity && existingKey === sourceKey) throw Error("Earlier import exposed protected Actor data. Review this legacy Actor before reimport; UUID preserved.");
+    if (existingKey !== key) throw Error("The GAP destination ID is already in use.");
     return document;
   }
   const existing = get();

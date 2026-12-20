@@ -14,7 +14,7 @@ function fixture() {
     actor: {}, vaultActor: {}, target: {}, stamp: "first turn"
   };
   const record = {
-    sourceId: request.attackId, visibility: "gm-private", structured: true,
+    sourceId: request.attackId, visibility: "gm-private", structured: true, reviewRequired: false,
     profile: {id: request.attackId, name: "Private Breath", skill: "Ranged", range: "Long", damage: 12, critical: 3,
       qualities: [{id: "blast", name: "Blast", rank: 8}, {id: "stun", name: "Stun", rank: 2}]}
   };
@@ -24,7 +24,7 @@ function fixture() {
     notes(actor) {
       state.reads++;
       assert.equal(actor, state.vaultActor);
-      return state.records.map(row => ({gapAttack: JSON.stringify(row)}));
+      return state.records.map(row => ({gapAttack: JSON.stringify(row), gapAttackApproval: state.approved}));
     }
   };
   const bridge = createGenesysPrivateAttack({
@@ -93,4 +93,19 @@ test("legacy profiles, duplicate sources, invented qualities and out-of-range at
   assert.deepEqual(await api.authorize({...request, range: "extreme", commandId: "range"}), unavailable);
   record.profile.qualities[0].rank = "8";
   assert.deepEqual(await api.authorize({...request, commandId: "malformed"}), unavailable);
+});
+
+test("draft attacks require approval of the current private source revision", async () => {
+  const {api, record, state} = fixture();
+  record.reviewRequired = true;
+  assert.equal((await api.authorize(request)).status, "unavailable");
+  state.approved = JSON.stringify(record);
+  const approved = {...request, commandId: "approved"};
+  assert.equal((await api.authorize(approved)).status, "ok");
+  assert.equal(api.valid(approved.commandId), true);
+  record.profile.damage++;
+  assert.equal(api.valid(approved.commandId), false);
+  assert.equal((await api.authorize({...request, commandId: "updated"})).status, "unavailable");
+  delete record.reviewRequired;
+  assert.equal((await api.authorize({...request, commandId: "old-vault-metadata"})).status, "unavailable");
 });

@@ -34,6 +34,7 @@
         <button type="button" data-action="openGapBrief" {{#if busy}}disabled{{/if}}>Open in Tome</button>
       </p><p>{{gapAdventure.worldEntries}} entries in Tome World · {{gapAdventure.missingImages}} Actors with no complete image pair · {{gapAdventure.support}} support records · {{gapAdventure.movedDocuments}} documents moved into adventure folders · {{gapAdventure.failures.length}} import issues.</p>
       {{#if gapAdventure.campaignInfoUpdated}}<p>Updated {{gapAdventure.campaignInfoUpdated}} Campaign Info fields.</p>{{/if}}
+      {{#if gapAdventure.privateStoryBeats}}<p>{{gapAdventure.privateStoryBeats}} private Trueblood story beats · {{gapAdventure.privateArtwork}} protected images.</p>{{/if}}
       {{#if gapAdventure.characterProfiles}}<p>{{gapAdventure.characterProfiles}} character profiles in Private Vault · {{gapAdventure.characterIntroductions}} player introductions awaiting Reveal.</p>{{/if}}
       {{#if gapAdventure.protectedTalents}}<p class="at-migration-notice">{{gapAdventure.protectedTalents}} private talents require a protected Genesys sheet view. See Private Vault for saved references and Import issues for anything that could not be saved.</p>{{/if}}
       {{#if gapAdventure.protectedAttacks}}<p class="at-migration-notice">{{gapAdventure.protectedAttacks}} private attack definitions require secure Genesys execution. Tome keeps those profiles in Private Vault for GM review. See Import issues for records that could not be saved or repaired.</p>{{/if}}
