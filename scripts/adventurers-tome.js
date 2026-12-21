@@ -7294,28 +7294,44 @@ class AdventurersTomeApp extends HandlebarsApplicationMixin(ApplicationV2) {
   }
 
   static async _onApproveGapAttack(_event, target) {
-    if (!game.user.isGM || game.system.id !== "genesys-vtt") return;
+    const canReview = () => game.user.isGM && game.users.activeGM?.id === game.user.id &&
+      game.system.id === "genesys-vtt" && this.activeTab === "campaignToolsAdventures";
+    if (!canReview()) return;
     const vault = globalThis.ATTestAI.modules.get(MODULE_ID)?.api?.privateVault;
     const actor = game.actors.get(target.dataset.actorId);
     if (!actor || !vault?.allowed()) return;
-    const {attackDrafts} = await import("./gap-trueblood.mjs");
-    const id = target.dataset.noteId;
-    const draft = attackDrafts(vault, actor).find(row => row.id === id);
-    if (!draft) return;
-    const owner = vault.owner(), snapshot = vault.notes(actor).find(note => note.id === id)?.gapAttack;
-    const approve = !draft.approved;
-    const yes = await foundry.applications.api.DialogV2.confirm({
-      window: {title: approve ? "Approve protected attack" : "Revoke protected attack approval"},
-      content: approve ? "<p>Record approval for this version of the attack. This NPC needs protected Genesys stats before the attack can run.</p>"
-        : "<p>Return this attack to a manual GM reference?</p>"
-    });
-    if (!yes || !vault.allowed() || vault.owner() !== owner) return;
+    const owner = vault.owner();
+    const {protectedCombatReview, updateProtectedCombatReview} = await import("./gap-protected-combat.mjs");
+    const review = protectedCombatReview(vault.notes(actor), actor.uuid);
+    if (!review) return;
+    const {reviewKind: kind, noteId: id} = target.dataset;
+    const revoke = target.hasAttribute("data-review-revoke");
+    const attack = review.attacks.find(row => row.id === id);
+    if (kind !== "stats" && (kind !== "attack" || !review.revision || !attack)) return;
+    const dialog = foundry.applications.api.DialogV2;
+    let equipment;
     try {
+      if (kind === "attack" && !revoke) {
+        const name = foundry.utils.escapeHTML(attack.title);
+        const form = await dialog.input({window: {title: "Approve attack and equipment"}, rejectClose: false, modal: true,
+          content: "<p>Use the reviewed attack profile for " + name + " with this equipment state.</p>" +
+            '<label>Equipment <select name="equipment"><option value="equipped"' +
+            (attack.equipment === "equipped" ? " selected" : "") + '>Equipped</option><option value="stowed"' +
+            (attack.equipment === "stowed" ? " selected" : "") + '>Stowed</option></select></label>'});
+        if (!form) return;
+        equipment = form.equipment;
+      } else {
+        const yes = await dialog.confirm({window: {title: revoke ? "Revoke approval" : "Approve starting stats"}, rejectClose: false, modal: true,
+          content: revoke ? "<p>Return the selected profile to GM review?</p>"
+            : "<p>Approve the displayed starting stats. Review each attack and its equipment state after approving stats.</p>"});
+        if (!yes) return;
+      }
+      if (!canReview() || !vault.allowed() || vault.owner() !== owner) return;
       await vault.saveNotes(actor, current => {
-        if (!snapshot || !current.some(note => note.id === id && note.gapAttack === snapshot)) {
-          throw Error("The draft changed. Reopen Adventures and review it again.");
-        }
-        return current.map(note => note.id === id ? {...note, gapAttackApproval: approve ? snapshot : null} : note);
+        if (!canReview() || !vault.allowed() || vault.owner() !== owner) throw Error("The current GM Vault session changed.");
+        return updateProtectedCombatReview(current, actor.uuid, {kind, id, revoke, equipment,
+          statsBasis: review.statsBasis, statsRevision: review.revision, attackBasis: attack?.basis,
+          attackRevision: attack?.revision, revision: crypto.randomUUID()});
       });
       if (this.activeTab === "campaignToolsAdventures") await this.render({parts: ["main"]});
     } catch (error) {

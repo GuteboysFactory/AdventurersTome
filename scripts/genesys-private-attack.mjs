@@ -1,3 +1,5 @@
+import {protectedAttackGrant} from "./gap-protected-combat.mjs";
+
 const fields = ["actorUuid", "attackId", "targetUuid", "sceneId", "encounter", "turn", "range", "mode", "commandId"];
 const modes = new Set(["public", "details", "secret"]);
 const ranges = ["engaged", "short", "medium", "long", "extreme"];
@@ -45,27 +47,31 @@ function storedProfile(notes, attackId, range) {
     critical: match.critical, skillId, range: maximumRange, qualities};
 }
 
-export function createGenesysPrivateAttack({session, vault, context}) {
-  const seen = new Set();
+export function createGenesysPrivateAttack({session, vault, context, version = 1, seen = new Set()}) {
+  const resolveGrant = version === 2 ? protectedAttackGrant : (notes, request) => {
+    const profile = storedProfile(notes, request.attackId, request.range);
+    return profile ? {payload: {profile}} : null;
+  };
   const grants = new Map();
   let suspended = false;
   const available = () => !suspended && session() !== null && vault()?.allowed() === true;
 
   const api = Object.freeze({
-    version: 1,
+    version,
     async authorize(input) {
       try {
         if (!available()) return unavailable();
         const owner = session(), store = vault(), request = readRequest(input);
-        if (!request || seen.has(request.commandId)) return unavailable();
+        if (!request || seen.has(request.commandId) || (version === 2 &&
+          !/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(request.commandId))) return unavailable();
         seen.add(request.commandId);
         const current = context(request);
         if (!current) return unavailable();
-        const profile = storedProfile(store.notes(current.vaultActor), request.attackId, request.range);
-        if (!profile || !available() || session() !== owner || vault() !== store) return unavailable();
-        grants.set(request.commandId, {owner, store, request, context: current, profileKey: JSON.stringify(profile)});
+        const result = resolveGrant(store.notes(current.vaultActor), request, current);
+        if (!result || !available() || session() !== owner || vault() !== store) return unavailable();
+        grants.set(request.commandId, {owner, store, request, context: current, profileKey: JSON.stringify(result)});
         const {actorUuid, attackId, mode, commandId} = request;
-        return {status: "ok", actorUuid, attackId, mode, commandId, profile};
+        return {status: "ok", actorUuid, attackId, mode, commandId, ...result.payload};
       } catch {
         return unavailable();
       }
@@ -79,8 +85,8 @@ export function createGenesysPrivateAttack({session, vault, context}) {
           if (current && current.stamp === grant.context.stamp &&
             current.vaultActor === grant.context.vaultActor && current.actor === grant.context.actor &&
             current.target === grant.context.target) {
-            const profile = storedProfile(grant.store.notes(current.vaultActor), grant.request.attackId, grant.request.range);
-            if (JSON.stringify(profile) === grant.profileKey) return true;
+            const result = resolveGrant(grant.store.notes(current.vaultActor), grant.request, current);
+            if (result && JSON.stringify(result) === grant.profileKey) return true;
           }
         }
       } catch {

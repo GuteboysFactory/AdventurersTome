@@ -968,8 +968,28 @@
             <button type="button" class="at-secondary" data-action="openGapPrivateSource" data-journal-id="{{mapStudioJournalId}}">Open private adventure references</button>
             {{#each privateActors}}<details><summary>{{name}}</summary>
               <button type="button" class="at-secondary" data-action="openGapPrivateSource" data-actor-id="{{id}}">Private notes and artwork</button>
-              {{#each attacks}}<div><span>{{title}}</span>
-                <button type="button" class="at-secondary" data-action="approveGapAttack" data-actor-id="{{../id}}" data-note-id="{{id}}">{{#if approved}}Revoke approval{{else}}Approve attack{{/if}}</button></div>{{/each}}
+              {{#if combat}}
+              <details><summary>Starting stats · {{#if combat.statsApproved}}Approved{{else}}Review required{{/if}}</summary>
+                <p>{{combat.role}} · Silhouette {{combat.silhouette}}</p>
+                <p>{{#each combat.characteristics}}{{@key}} {{this}}{{#unless @last}} · {{/unless}}{{/each}}</p>
+                <p>{{#each combat.skills}}{{@key}} {{this}}{{#unless @last}} · {{/unless}}{{/each}}</p>
+                {{#if combat.statsApproved}}
+                  <button type="button" class="at-secondary" data-action="approveGapAttack" data-actor-id="{{id}}" data-review-kind="stats" data-review-revoke>Revoke stats approval</button>
+                {{else}}
+                  <button type="button" class="at-secondary" data-action="approveGapAttack" data-actor-id="{{id}}" data-review-kind="stats">Approve starting stats</button>
+                {{/if}}
+              </details>
+              {{#each combat.attacks}}
+              <details><summary>{{title}} · {{equipment}} · {{#if approved}}Approved{{else}}Review required{{/if}}</summary>
+                <p>{{profile.skillId}} · Damage {{profile.damage}} · Critical {{profile.critical}} · {{profile.range}}</p>
+                {{#if profile.qualities.length}}<p>{{#each profile.qualities}}{{id}} {{rank}}{{#unless @last}} · {{/unless}}{{/each}}</p>{{/if}}
+                {{#if ../combat.statsApproved}}
+                <button type="button" class="at-secondary" data-action="approveGapAttack" data-actor-id="{{../id}}" data-note-id="{{id}}" data-review-kind="attack">Review attack and equipment</button>
+                {{#if approved}}<button type="button" class="at-secondary" data-action="approveGapAttack" data-actor-id="{{../id}}" data-note-id="{{id}}" data-review-kind="attack" data-review-revoke>Revoke attack approval</button>{{/if}}
+                {{/if}}
+              </details>
+              {{/each}}
+              {{else}}<p>Reimport the adventure to review private starting stats and attacks.</p>{{/if}}
             </details>{{/each}}
           </div>{{/if}}
           {{#each chapters}}

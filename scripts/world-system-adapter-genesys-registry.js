@@ -177,7 +177,15 @@ function atGrAttackSession() {
   return JSON.stringify([game.world.id, game.user.id]);
 }
 
-function atGrAttackContext(request) {
+function atGrAttackV2Session() {
+  const version = /^0\.1\.(\d+)(?:-qa\.\d+)?$/.exec(game.system?.version ?? "");
+  const initiative = game.genesysVtt?.initiative;
+  if (!version || Number(version[1]) < 2050 || typeof initiative?.sceneState !== "function" ||
+      typeof initiative.resolveActorRef !== "function") return null;
+  return game.settings?.get("genesys-vtt", "pilot45") === true ? atGrAttackSession() : null;
+}
+
+function atGrAttackContext(request, version = 1) {
   const scene = globalThis.canvas?.scene;
   const initiative = game.genesysVtt?.initiative;
   if (!scene || scene.id !== request.sceneId || !initiative ||
@@ -186,17 +194,25 @@ function atGrAttackContext(request) {
   if (state?.status !== "active" || state.roundPhase === "end-round" || !state.activeActorRef) return null;
   const actor = initiative.resolveActorRef(state.activeActorRef);
   const target = initiative.resolveActorRef(request.targetUuid);
+  const roles = ["minion", "rival", "nemesis"];
+  const targetRoles = version === 2 ? ["pc", ...roles] : ["pc"];
   if (actor?.uuid !== state.activeActorRef ||
     target?.uuid !== request.targetUuid || actor === target ||
     [actor, target].some(doc => doc.isToken && doc.token?.parent?.id !== scene.id) ||
-    !["minion", "rival", "nemesis"].includes(actor.system?.role) || target.system?.role !== "pc" ||
+    !roles.includes(actor.system?.role) || !targetRoles.includes(target.system?.role) ||
     ![actor, target].every(doc => state.entries?.some(
       entry => entry.actorRef === doc.uuid && entry.encounterStatus === "active" && !entry.pendingRoll
     ))) return null;
   const vaultActor = actor.isToken ? actor.token?.baseActor ?? game.actors?.get(actor.token?.actorId) :
     game.actors?.get(actor.id);
   if (vaultActor?.uuid !== request.actorUuid ||
-    vaultActor?.getFlag?.(ATGR_MODULE, "gapProtectedNpc") === true) return null;
+      (vaultActor.getFlag?.(ATGR_MODULE, "gapProtectedNpc") === true) !== (version === 2)) return null;
+  if (version === 2) {
+    const targetBase = target.isToken ? target.token?.baseActor ?? game.actors?.get(target.token?.actorId) : target;
+    const turn = JSON.stringify([request.encounter, state.round, state.turnNumber, state.activeActivationId, state.activeActorRef]);
+    if (!targetBase || [target, targetBase].some(doc => doc.getFlag?.(ATGR_MODULE, "gapProtectedNpc") === true) || request.turn !== turn ||
+        [actor, target].some(doc => doc.isToken && scene.tokens?.get(doc.token?.id)?.actor !== doc)) return null;
+  }
   return {actor, target, vaultActor, stamp: JSON.stringify([
     scene.id, request.encounter, state.round, state.turnNumber, state.activeActivationId, state.activeActorRef
   ])};
@@ -220,28 +236,38 @@ Hooks.on("adventurersTomeCoreApiReady", api => {
     resolveActor: ref => atGrPrivateNpcActor(ref, api.privateVault),
     watch: atGrWatchPrivateNpc
   });
+  const seen = new Set();
   const privateAttack = createGenesysPrivateAttack({
-    vault: () => api.privateVault, session: atGrAttackSession, context: atGrAttackContext
+    vault: () => api.privateVault, session: atGrAttackSession, context: atGrAttackContext, seen
   });
+  const privateAttackV2 = createGenesysPrivateAttack({
+    vault: () => api.privateVault, session: atGrAttackV2Session, context: request => atGrAttackContext(request, 2), version: 2, seen
+  });
+  const invalidateAttacks = reason => {
+    privateAttack.invalidate(reason);
+    privateAttackV2.invalidate(reason);
+  };
   for (const hook of ["adventurersTomePrivateNotesChanged", "adventurersTomeVaultContentChanged",
     "adventurersTomeVaultLockChanged", "updateUser", "deleteUser", "userConnected", "updateWorld", "canvasTearDown", "closeGame"]) {
-    Hooks.on(hook, () => privateAttack.invalidate(hook));
+    Hooks.on(hook, () => invalidateAttacks(hook));
   }
   Hooks.on("updateSetting", setting => {
-    if (setting?.key === ATGR_MODULE + "." + ATGR_ATTACK_TEST) privateAttack.invalidate("updateSetting");
+    if ([ATGR_MODULE + "." + ATGR_ATTACK_TEST, "genesys-vtt.pilot45"].includes(setting?.key)) invalidateAttacks("updateSetting");
   });
-  globalThis.addEventListener?.("pagehide", () => privateAttack.invalidate("pagehide"));
-  globalThis.addEventListener?.("pageshow", () => privateAttack.invalidate("pageshow"));
+  globalThis.addEventListener?.("pagehide", () => invalidateAttacks("pagehide"));
+  globalThis.addEventListener?.("pageshow", () => invalidateAttacks("pageshow"));
   api.genesys = Object.freeze({
     version: 1,
     privateNpc,
     privateAttack: privateAttack.api,
+    privateAttackV2: privateAttackV2.api,
     hasCapability(name) {
       switch (name) {
         case "relationships": return Boolean(atGrRelationshipsProvider());
         case "privateNpcV1":
         case "privateCharacterProfileV2": return true;
         case "privateAttackV1": return privateAttack.available();
+        case "privateAttackV2": return privateAttackV2.available();
         case "adversaryForge": return api.genesysAdversaries?.canOpen() === true;
         case "tokenBuilder":
         case "portrait": return typeof api.tokenBuilder?.open === "function";

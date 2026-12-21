@@ -3,6 +3,7 @@ import {gapDestination, prepareGapAdversary} from "./gap-materialize.mjs";
 import {embedGapTalents, planGapTalents, saveGapTalentReferences} from "./gap-talents.mjs";
 import {planGapAttacks, protectGapAttacks} from "./gap-attacks.mjs";
 
+import {protectedStatSource} from "./gap-protected-combat.mjs";
 import {gapTruebloodNote} from "./gap-trueblood.mjs";
 import {gapCharacterProfileNotes} from "./gap-character-profiles.mjs";
 
@@ -493,7 +494,12 @@ export async function installGapAdventure(preview, env) {
       }
       for (const {actor, row} of figures) {
         adventureNotes.push(note(row, "actor", "", row.name, {actorUuid: actor.uuid}));
-        updated.push({document: actor, notes: [reference(row, row.name + " · Private NPC source")]});
+        const npc = reference(row, row.name + " · Private NPC source");
+        const stats = protectedStatSource(row, trueblood.progression);
+        if (stats) Object.assign(npc.gapTrueblood, {actorUuid: actor.uuid, stats: {...stats,
+          attacks: planAttacks(row).privateAttacks.filter(attack => attack.protectedFixed).map(attack => attack.id).sort()}});
+        else report.failures.push(row.name + " · Protected stats could not be validated.");
+        updated.push({document: actor, notes: [npc]});
         await protectArt(actor, row, row.portrait, "portrait", row.name + " · Portrait");
         await protectArt(actor, row, row.tokenImage, "token", row.name + " · Token");
       }
@@ -501,7 +507,7 @@ export async function installGapAdventure(preview, env) {
       await env.writeTrueblood(updated);
       report.privateStoryBeats = trueblood.story.length;
     });
-    report.notes.push("Trueblood NPCs use neutral Actor placeholders. Private stats and the future sword require a protected Genesys runtime.");
+    report.notes.push("Trueblood NPCs use neutral Actor placeholders. Review starting stats and equipped attacks in Adventures. Defense and the future sword still require protected Genesys support.");
   }
   if (env.applyCampaignInfo) {
     report.campaignInfoUpdated = await attempt("Campaign Info", () => env.applyCampaignInfo(preview.campaignInfo));

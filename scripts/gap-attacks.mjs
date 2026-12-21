@@ -1,3 +1,5 @@
+import {fixedProtectedAttack} from "./gap-protected-combat.mjs";
+
 const MODULE = "adventurers-tome";
 const publicLabels = new Set(["public", "player-public"]);
 const slug = value => String(value ?? "").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
@@ -25,10 +27,11 @@ export function planGapAttacks(actor, definitions = new Map()) {
     const profile = definition?.attackProfile ?? attack;
     const name = definition?.name ?? attack?.name;
     if (!name || !profile) throw Error("GAP attack has no profile.");
+    const protectedFixed = actor.importPolicy?.protectPrivatePayload === true ? fixedProtectedAttack(definition) : null;
     const data = {...profile, name,
-      skill: mechanics?.skill ?? profile.skill,
+      skill: protectedFixed?.profile.skillId ?? mechanics?.skill ?? profile.skill,
       range: mechanics?.range ?? profile.range,
-      damage: mechanics?.sourceDamage ?? mechanics?.damage ?? profile.damage,
+      damage: protectedFixed?.profile.damage ?? mechanics?.sourceDamage ?? mechanics?.damage ?? profile.damage,
       critical: mechanics?.criticalRating ?? profile.critical,
       qualities: mechanics?.weaponQualities ?? profile.qualities,
       id
@@ -41,7 +44,7 @@ export function planGapAttacks(actor, definitions = new Map()) {
       (!row.declared || definition)) {
       publicAttacks.push(data);
     } else {
-      privateAttacks.push({id, data, legacy: attack, definition});
+      privateAttacks.push({id, data, legacy: attack, definition, protectedFixed});
     }
   }
   return {publicAttacks, privateAttacks};
@@ -56,7 +59,7 @@ function legacyWeaponMatches(item, row) {
     item.system?.range === slug(attack.range) && item.system?.damage === attack.damage && item.system?.critical === attack.critical);
 }
 
-function attackText({skill, damage, critical, range, qualities, notes}) {
+export function attackText({skill, damage, critical, range, qualities, notes}) {
   const labels = (qualities ?? []).map(quality => typeof quality === "string" ? quality :
     (quality.name ?? quality.id) + " " + (quality.rank ?? 1));
   return [`${skill} · Damage ${damage} · Critical ${critical} · ${range}`,
@@ -99,7 +102,8 @@ export async function protectGapAttacks(actor, rows, env, legacyDocuments = new 
       gapAttack: JSON.stringify({sourceId: row.id, visibility: "gm-private",
         reviewRequired: row.definition?.importPolicy?.gmReviewBeforeBinding === true,
         structured: row.definition?.visibility === "gm-private" &&
-          Array.isArray(row.definition.attackMechanics?.weaponQualities), profile: row.data}),
+          Array.isArray(row.definition.attackMechanics?.weaponQualities), profile: row.data,
+        ...(row.protectedFixed ? {protectedFixed: row.protectedFixed} : {})}),
       gapAttackArchive: archived.map(({uuid, data}) => ({uuid, data}))
     });
   }

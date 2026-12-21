@@ -265,6 +265,7 @@ import './migration-portraits.js';
         const prior = new Map(vault.notes(source).map(note => [note.id, note]));
         if (notes.every(note => prior.get(note.id)?.[metadataKey] === note[metadataKey] &&
           !note.gapAttackArchive?.length)) return;
+        const {attackText} = metadataKey === "gapAttack" ? await import("./gap-attacks.mjs") : {};
         await vault.saveNotes(source, current => {
           if (!canWrite()) throw Error("GM access changed.");
           const pending = new Map(notes.map(note => [note.id, note]));
@@ -274,7 +275,17 @@ import './migration-portraits.js';
             pending.delete(note.id);
             const archives = new Map((note.gapAttackArchive ?? []).map(row => [row.uuid, row]));
             for (const row of incoming.gapAttackArchive ?? []) archives.set(row.uuid, row);
-            return {...note, [metadataKey]: incoming[metadataKey],
+            const changes = {};
+            if (attackText && note.gapAttack !== incoming.gapAttack) {
+              changes.gapAttackV2Review = null;
+              try {
+                if (note.body === attackText(JSON.parse(note.gapAttack).profile)) {
+                  changes.body = incoming.body;
+                  changes.richText = "";
+                }
+              } catch { /* Preserve custom and legacy text. */ }
+            }
+            return {...note, ...changes, [metadataKey]: incoming[metadataKey],
               ...(archives.size ? {gapAttackArchive: [...archives.values()]} : {})};
           });
           return [...updated, ...pending.values()];

@@ -109,3 +109,67 @@ test("draft attacks require approval of the current private source revision", as
   delete record.reviewRequired;
   assert.equal((await api.authorize({...request, commandId: "old-vault-metadata"})).status, "unavailable");
 });
+
+test("V2 grants fixed total only after separate stats and equipped attack reviews", async () => {
+  const {fixedProtectedAttack, protectedStatSource, protectedCombatReview, updateProtectedCombatReview} =
+    await import("../scripts/gap-protected-combat.mjs");
+  const {randomUUID} = await import("node:crypto");
+  const definition = {name: "Family Sword", visibility: "gm-private", initialEquipmentState: "stowed",
+    importPolicy: {gmReviewBeforeBinding: true},
+    attackMechanics: {damageModel: "fixed-total", damageCharacteristic: "none", includesBrawn: true,
+      sourceDamage: 3, damage: 6, skillId: "melee-light", range: "Engaged", criticalRating: 2,
+      weaponQualities: [{id: "defensive", rank: 1}]}};
+  assert.equal(fixedProtectedAttack({...definition, attackMechanics: {...definition.attackMechanics, includesBrawn: false}}), null);
+  const stats = protectedStatSource({genesysRole: "nemesis", silhouette: 1,
+    characteristics: {brawn: 3, agility: 2, intellect: 2, cunning: 2, willpower: 3, presence: 3},
+    skills: {"Melee (Light)": 2}});
+  const ref = {...request, attackId: "test.sword", range: "engaged"};
+  const actor = {uuid: ref.actorUuid};
+  let notes = [
+    {id: "stats", gapTrueblood: {actorUuid: actor.uuid, stats: {...stats, attacks: [ref.attackId]}}},
+    {id: "attack", gapAttack: JSON.stringify({sourceId: ref.attackId, reviewRequired: true, visibility: "gm-private",
+      protectedFixed: fixedProtectedAttack(definition)})}
+  ];
+  const store = {allowed: () => true, notes: () => notes};
+  const {api} = createGenesysPrivateAttack({version: 2, session: () => "active", vault: () => store,
+    context: () => ({actor, vaultActor: actor, target: null, stamp: "turn"})});
+  const auth = (range = ref.range) => api.authorize({...ref, range, commandId: randomUUID()});
+  const update = (kind, equipment, revoke = false) => {
+    const current = protectedCombatReview(notes, actor.uuid), attack = current.attacks[0];
+    notes = updateProtectedCombatReview(notes, actor.uuid, {kind, equipment, revoke, id: attack.id,
+      statsBasis: current.statsBasis, statsRevision: current.revision, attackBasis: attack.basis,
+      attackRevision: attack.revision, revision: randomUUID()});
+  };
+  assert.deepEqual(await auth(), unavailable);
+  assert.throws(() => update("attack", "equipped"), /Review the current stats/);
+  update("stats");
+  assert.deepEqual(await auth(), unavailable);
+  update("attack", "stowed");
+  assert.deepEqual(await auth(), unavailable);
+  update("attack", "equipped");
+  const grant = await auth();
+  assert.equal(grant.status, "ok");
+  assert.equal(grant.ready, true);
+  assert.equal(grant.profile.name, "Private attack");
+  assert.equal(grant.profile.damage, 6);
+  assert.equal(grant.attackerProfile.skills["melee-light"], 2);
+  assert.equal(api.valid(grant.commandId), true);
+  assert.deepEqual(await auth("short"), unavailable);
+  update("stats", undefined, true);
+  assert.equal(api.valid(grant.commandId), false);
+  update("stats");
+  assert.deepEqual(await auth(), unavailable);
+  update("attack", "equipped");
+  const {mergeGapTruebloodNotes} = await import("../scripts/gap-trueblood.mjs");
+  const statSource = {...notes[0].gapTrueblood, packId: "test"};
+  notes[0].gapTrueblood = statSource;
+  notes = mergeGapTruebloodNotes(notes, [{id: "stats", gapTrueblood: statSource}]);
+  assert.equal((await auth()).status, "ok");
+  const revised = {...statSource.stats, profile: {...stats.profile, silhouette: 2}};
+  notes = mergeGapTruebloodNotes(notes, [{id: "stats", gapTrueblood: {...statSource, stats: revised}}]);
+  assert.deepEqual(await auth(), unavailable);
+  update("stats");
+  update("attack", "equipped");
+  notes[1] = {...notes[1], gapAttack: notes[1].gapAttack.replace('"damage":6', '"damage":7')};
+  assert.deepEqual(await auth(), unavailable);
+});

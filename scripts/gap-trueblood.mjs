@@ -50,22 +50,13 @@ export function mergeGapTruebloodNotes(current, incoming) {
     if (!note.gapTrueblood || note.gapTrueblood.packId !== next.gapTrueblood.packId) throw Error("Private GAP note identity conflict.");
     pending.delete(note.id);
     const replaceBody = note.body === note.gapTrueblood.sourceBody && note.body !== next.body;
+    const changedStats = JSON.stringify(note.gapTrueblood.stats) !== JSON.stringify(next.gapTrueblood.stats);
     return {...note, gapTrueblood: next.gapTrueblood,
+      ...(changedStats ? {gapTruebloodStatsReview: null} : {}),
       title: note.title === note.gapTrueblood.sourceTitle ? next.title : note.title,
       ...(replaceBody ? {body: next.body, richText: ""} : {}),
       ...(next.attachments ? {attachments: [...(note.attachments ?? []).filter(ref =>
         ref.id !== note.gapTrueblood.artworkId), ...next.attachments]} : {})};
   });
   return [...kept, ...pending.values()];
-}
-
-export function attackDrafts(vault, actor) {
-  if (!vault?.allowed()) return [];
-  return vault.notes(actor).flatMap(note => {
-    try {
-      const row = JSON.parse(note.gapAttack);
-      return row.structured === true && row.visibility === "gm-private" && row.reviewRequired === true ?
-        [{id: note.id, title: note.title, approved: note.gapAttackApproval === note.gapAttack}] : [];
-    } catch { return []; }
-  });
 }

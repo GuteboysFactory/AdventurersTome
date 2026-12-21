@@ -1,4 +1,4 @@
-import {attackDrafts} from "./gap-trueblood.mjs";
+import {protectedCombatReview} from "./gap-protected-combat.mjs";
 
 const ID = "adventurers-tome";
 
@@ -166,7 +166,13 @@ export function readAdventureWorkspace(game, selectedId, Parser, vault) {
       if (row.kind === "actor") {
         const uuid = /^Actor\.([a-zA-Z0-9]+)$/.exec(row.actorUuid);
         const actor = uuid && game.actors.get(uuid[1]);
-        if (actor) (group.privateActors ??= []).push({id: actor.id, name: note.title, attacks: attackDrafts(vault, actor)});
+        if (actor) {
+          const review = protectedCombatReview(vault.notes(actor), actor.uuid);
+          (group.privateActors ??= []).push({id: actor.id, name: note.title, combat: review && {
+            statsApproved: Boolean(review.revision), ...review.profile,
+            attacks: review.attacks.map(({id, title, approved, equipment, profile}) => ({id, title, approved, equipment, profile}))
+          }});
+        }
         continue;
       }
       if (!["story", "guide"].includes(row.kind)) continue;
