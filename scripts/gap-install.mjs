@@ -1,4 +1,4 @@
-import {escapeGapHtml, getGapAdventureSource, importGapAdventure} from "./gap-preview.mjs";
+import {escapeGapHtml, getGapAdventureSource, importGapAdventure, requireLegacyGapImport} from "./gap-preview.mjs";
 import {gapDestination, prepareGapAdversary} from "./gap-materialize.mjs";
 import {embedGapTalents, planGapTalents, saveGapTalentReferences} from "./gap-talents.mjs";
 import {planGapAttacks, protectGapAttacks} from "./gap-attacks.mjs";
@@ -59,6 +59,7 @@ function itemData(row, folder) {
 }
 
 export async function installGapAdventure(preview, env) {
+  requireLegacyGapImport(preview);
   const source = getGapAdventureSource(preview);
   if (!env.canWrite() || !source) throw Error("Preview the GAP again as a GM in Genesys VTT.");
   const allResources = await source.readResources();

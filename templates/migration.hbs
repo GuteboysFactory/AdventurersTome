@@ -21,6 +21,13 @@
       <button type="button" class="at-migration-primary" data-action="previewGap" {{#if busy}}disabled{{/if}}>Preview Adventure</button>
       {{#if gapPreview}}
       <h3>{{gapPreview.title}} · {{gapPreview.version}}</h3>
+      {{#if gapPreview.projected}}
+      <p class="at-migration-notice" role="status">Full installation is blocked for {{gapPreview.projectionContract}}. This package needs its Standard and Protected import rules.</p>
+      {{#if gapPreview.referenceReady}}
+      <p>{{gapPreview.profileCount}} profile bindings · {{gapPreview.encounterCount}} encounter plans. The reference test imports only Gute into a fresh test world.</p>
+      <button type="button" class="at-migration-primary" data-action="importGapReference" {{#if busy}}disabled{{/if}}>Import Gute test profile</button>
+      {{/if}}
+      {{else}}
       <p>{{gapPreview.encounters.length}} encounters · {{gapPreview.maps.length}} map records. Choose which maps to install from Map Studio after importing.</p>
       <label><input type="checkbox" name="gapUpdateCampaignInfo" {{#if busy}}disabled{{/if}}> Update Campaign Info shown to players</label>
       <p>Campaign title: {{gapPreview.campaignInfo.campaignTitle}}{{#if gapPreview.campaignInfo.campaignSubtitle}} · {{gapPreview.campaignInfo.campaignSubtitle}}{{/if}}</p>
@@ -62,6 +69,7 @@
         <button type="button" data-action="importGapBrief" data-encounter-id="{{id}}" {{#if ../busy}}disabled{{/if}}>Import GM brief</button>
       </details>
       {{/each}}
+      {{/if}}
       {{/if}}
       {{#if gapEncounter}}
       <p role="status">Encounter ready to review in Tome.</p>

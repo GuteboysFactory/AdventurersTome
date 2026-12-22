@@ -116,7 +116,7 @@ test("GAP talent assignments deduplicate across source forms and keep GM guidanc
 });
 
 function fixture({prefix = "", changed = false, withMap = false, pathChecksums = false, padding = 0, withSupport = false,
-  privateAttack = false, gear = false, requireMechanics = false, biography = "", campaignPresentation} = {}) {
+  privateAttack = false, gear = false, requireMechanics = false, biography = "", campaignPresentation, projection} = {}) {
   const files = {
     "adventure.json": bytes({id: "example", subtitle: "GM-only subtitle", playerFacingText: "Editorial note",
       campaignPresentation, chapters: [{id: "example.chapter", title: "Chapter one"}]}),
@@ -172,7 +172,7 @@ function fixture({prefix = "", changed = false, withMap = false, pathChecksums =
   files["checksums.json"] = bytes({algorithm: "sha256", files: pathChecksums ?
     Object.fromEntries(checksums.map(({path, sha256}) => [path, sha256])) : checksums});
   files["manifest.json"] = bytes({format: "genesys-adventure-pack", formatVersion: "1.0", id: "example",
-    title: "Example", system: {id: "genesys"}, entry: "adventure.json",
+    title: "Example", system: {id: "genesys"}, entry: "adventure.json", ...projection,
     ...(biography ? {characterProfileContract: {index, contractVersion,
       requiredCapability: "private-character-profile-projection-v2.0"}} : {})});
   if (changed) files["encounters/raid.json"][10] ^= 1;
@@ -207,6 +207,31 @@ function fixture({prefix = "", changed = false, withMap = false, pathChecksums =
   end.writeUInt32LE(offset + padding, 16);
   return new File([...local, new Uint8Array(padding), ...directory, end], "example.gap");
 }
+
+test("packages requiring Standard/Protected projection cannot reach a legacy importer", async () => {
+  const blob = fixture({projection: {contractVersion: "2.3.0-rc14",
+    standardPlayContract: {version: "2.1.0-rc12"},
+    rc14ReleaseContract: {version: "1.0-rc14"}}});
+  const preview = await previewGap(blob, options);
+  assert.equal(preview.projected, true);
+  assert.equal(preview.referenceReady, false);
+  assert.equal(preview.encounters, undefined);
+
+  const environment = new Proxy({canWrite: () => true}, {
+    get(state, key) {
+      if (Object.hasOwn(state, key)) return state[key];
+      assert.fail("Import reached an environment operation: " + key);
+    }
+  });
+  const {installGapAdventure} = await import("../scripts/gap-install.mjs");
+  const calls = [
+    () => installGapAdventure(preview, environment),
+    () => importGapAdventure(preview, environment),
+    () => createGapEncounterBrief(preview, "example.encounter.raid", environment),
+    () => materializeGapEncounter(preview, "example.encounter.raid", {}, environment)
+  ];
+  for (const run of calls) await assert.rejects(run, /projection contract/);
+});
 
 test("GAP preview resolves encounter links in root and wrapped ZIPs and preserves group size", async () => {
   const bare = await previewGap(fixture(), options);

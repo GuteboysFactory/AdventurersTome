@@ -78,6 +78,7 @@ import './migration-portraits.js';
     static DEFAULT_OPTIONS={id:'tome-migration-toolkit',classes:['at-migration'],window:{title:'Tome Import & Export',resizable:true},position:{width:950,height:760},actions:{
       previewGap:function(){return this.previewGap();},
       importGapAdventure:function(){return this.importGapAdventure();},
+      importGapReference:function(){return this.importGapReference();},
       importGapBrief:function(_event,button){return this.importGapBrief(button.dataset.encounterId);},
       openGapBrief:function(){return this.openGapBrief();},
       importGapEncounter:function(_event,button){return this.importGapEncounter(button);},
@@ -243,6 +244,20 @@ import './migration-portraits.js';
       });
     }
 
+    async importGapReference() {
+      gm();
+      if (game.system.id !== "genesys-vtt" || this.busy || !this.gapPreview?.referenceReady) return;
+      return this.run(async signal => {
+        const {getGapAdventureSource} = await import("./gap-preview.mjs");
+        const {installGapReference} = await import("./gap-projection-import.mjs");
+        const source = getGapAdventureSource(this.gapPreview);
+        const result = await installGapReference(source?.reference, this.gapPreview.id, this.gapInstallEnv(signal));
+        this.gapEncounter = {actors: [{id: result.id, name: "Open Gute"}], warnings: [result.reused
+          ? "Reference Actor reused. Your existing play state was preserved."
+          : "Reference Actor created. The encounter and introduction are ready for GM review in Private Vault."]};
+      });
+    }
+
     gapInstallEnv(signal, {repairPrivateAttacks = false, updateCampaignInfo = false} = {}) {
       const worldId = game.world.id;
       const userId = game.user.id;
@@ -292,6 +307,9 @@ import './migration-portraits.js';
         });
       }
       return {canWrite, digest, repairPrivateAttacks,
+        canWriteGapReference: () => canWrite() && game.users.activeGM?.id === userId &&
+          api()?.privateVault?.allowed() === true && typeof api()?.privateVault?.saveNotesBatch === "function" &&
+          Boolean(CONFIG.Actor.dataModels.npc && CONFIG.Item.dataModels.weapon && CONFIG.Item.dataModels.armor),
         ...(updateCampaignInfo ? {async applyCampaignInfo(info) {
           let count = 0;
           for (const key of ["campaignTitle", "campaignSubtitle", "welcomeTitle", "welcomeText"]) {
@@ -360,7 +378,7 @@ import './migration-portraits.js';
           return (await getDocumentClass("Folder").create({type, name, folder: parent})).id;
         },
         validateActor(data) {
-          const ActorModel = CONFIG.Actor.dataModels.character;
+          const ActorModel = CONFIG.Actor.dataModels[data.type];
           if (!ActorModel) throw Error("The Genesys Actor schema is unavailable.");
           new ActorModel(data.system, {strict: true});
           for (const item of data.items) new CONFIG.Item.dataModels[item.type](item.system, {strict: true});
@@ -383,7 +401,8 @@ import './migration-portraits.js';
       if (game.system.id !== "genesys-vtt" || this.busy || !this.gapPreview) return;
       this.gapBrief = null;
       return this.run(async signal => {
-        const {createGapEncounterBrief, registerGapAdventure} = await import("./gap-preview.mjs");
+        const {createGapEncounterBrief, registerGapAdventure, requireLegacyGapImport} = await import("./gap-preview.mjs");
+        requireLegacyGapImport(this.gapPreview);
         const env = this.gapInstallEnv(signal);
         const folder = await env.folder("JournalEntry", this.gapPreview.title, null);
         const journalEnv = {
@@ -406,7 +425,8 @@ import './migration-portraits.js';
       this.gapBrief = null;
       return this.run(async signal => {
         const {materializeGapEncounter} = await import("./gap-materialize.mjs");
-        const {registerGapAdventure} = await import("./gap-preview.mjs");
+        const {registerGapAdventure, requireLegacyGapImport} = await import("./gap-preview.mjs");
+        requireLegacyGapImport(this.gapPreview);
         const env = this.gapInstallEnv(signal);
         const journalFolder = await env.folder("JournalEntry", this.gapPreview.title, null);
         await registerGapAdventure(this.gapPreview, {...env, get:id => env.get("JournalEntry", id),

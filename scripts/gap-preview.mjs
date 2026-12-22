@@ -1,4 +1,5 @@
 import {readGapTrueblood, TRUEBLOOD_INDEX} from "./gap-trueblood.mjs";
+import {previewGapProjection, usesGapProjectionContract} from "./gap-projection-import.mjs";
 import {readGapCharacterProfiles} from "./gap-character-profiles.mjs";
 
 const MAX_ARCHIVE = 512 * 1024 * 1024;
@@ -134,6 +135,13 @@ export async function previewGap(file, {systemId, digest, signal} = {}) {
     if (!entry) throw Error("GAP package is missing " + row.path + ". Choose the complete .gap file.");
     if (!Number.isSafeInteger(row.bytes) || row.bytes !== entry.size) throw Error("Invalid GAP entry size: " + row.path);
     checksums.set(row.path, row);
+  }
+
+  if (usesGapProjectionContract(manifest)) {
+    const {preview, reference} = await previewGapProjection(manifest, file, async path => JSON.parse(decoder.decode(await read(path, 4 * MAX_JSON))), digest);
+    signal?.throwIfAborted();
+    reviewedSources.set(preview, {projectionRequired: true, reference});
+    return preview;
   }
 
   async function records(type) {
@@ -282,7 +290,14 @@ export function getGapAdventureSource(preview) {
   return reviewedSources.get(preview);
 }
 
+export function requireLegacyGapImport(preview) {
+  if (preview?.projected === true || reviewedSources.get(preview)?.projectionRequired) {
+    throw Error("This GAP requires the Standard/Protected projection contract. Full installation is blocked before any world writes.");
+  }
+}
+
 export function getGapEncounterSource(preview, encounterId) {
+  requireLegacyGapImport(preview);
   const state = reviewedSources.get(preview);
   const encounter = state?.encounters.get(encounterId);
   if (!encounter) return null;
@@ -297,6 +312,7 @@ export function escapeGapHtml(value) {
 }
 
 export async function createGapEncounterBrief(preview, encounterId, env) {
+  requireLegacyGapImport(preview);
   if (!env.canWrite()) throw Error("Only a GM in a Genesys VTT world can import a GAP encounter brief.");
   const encounter = preview?.encounters.find(row => row.id === encounterId);
   if (!encounter || !preview.id) throw Error("Preview the GAP encounter again before importing.");
@@ -349,6 +365,7 @@ export async function createGapEncounterBrief(preview, encounterId, env) {
 }
 
 export async function registerGapAdventure(preview, env) {
+  requireLegacyGapImport(preview);
   if (!env.canWrite()) throw Error("Only a GM in Genesys VTT can import an adventure.");
   if (!preview?.id || !Array.isArray(preview.chapters) || !Array.isArray(preview.encounters)) {
     throw Error("Preview the adventure before importing.");
