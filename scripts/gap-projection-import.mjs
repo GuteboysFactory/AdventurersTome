@@ -8,6 +8,7 @@ const integer = (value, min, max) => Number.isInteger(value) && value >= min && 
 const skillId = value => typeof value === "string" && /^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(value);
 const encode = value => new TextEncoder().encode(JSON.stringify(value));
 const frozenRelease = "aa80de51afb4c9b0efcc8709b656208846b44139d2e454a3e0312099eb3f431a";
+const defaultPortraits = new Set(["icons/svg/mystery-man.svg", "systems/genesys-vtt/assets/items/v1775/actor-human.svg"]);
 const characteristicKeys = ["brawn", "agility", "intellect", "cunning", "willpower", "presence"];
 
 function one(rows, match) {
@@ -51,10 +52,19 @@ export async function previewGapProjection(manifest, file, json, digest) {
       reveal.recipientPolicy !== "explicit-selected-users" || reveal.defaultGrant !== false ||
       reveal.doNotRenameGlobalActorForTargetedReveal !== true) throw Error("RC14 reference preflight failed.");
   const actor = referenceActorData(profile);
+  const media = await json(contract.mediaBindingIndex);
+  if (!privateRecord(media)) throw Error("The RC14 artwork index must stay private.");
+  const artwork = Object.fromEntries(["portrait", "token"].map(purpose => {
+    const entry = one(media.records, row => row.id === profile[purpose + "AssetId"]);
+    if (!privateRecord(entry) || entry.purpose !== purpose || entry.grantOnlyWithProjectionOrReveal !== true ||
+        !/^assets\/(?:portraits|tokens)\/[a-zA-Z0-9._-]+\.(?:png|jpe?g|webp)$/.test(entry.sourcePath)) throw Error("Unexpected reference artwork.");
+    return [purpose, entry];
+  }));
   preview.referenceReady = true;
   preview.profileCount = bindings.records.length;
   preview.encounterCount = encounters.records.length;
-  return {preview, reference: {binding, profile, encounter, reveal, actor}};
+  return {preview, reference: {binding, profile, encounter, reveal, actor, artwork},
+    manifest};
 }
 
 function referenceActorData(profile) {
@@ -121,7 +131,15 @@ export async function installGapReference(reference, packId, env) {
     throw Error("An earlier Actor occupies the reference UUID. Use a fresh test world. Existing Actors are preserved.");
   }
   if (!env.canWrite() || !env.canWriteGapReference()) throw Error("GM access changed.");
-  const actor = prior ?? await env.create("Actor", data);
+  const portraitDefault = !prior?.img || defaultPortraits.has(prior.img);
+  const tokenDefault = !prior?.prototypeToken?.texture?.src || defaultPortraits.has(prior.prototypeToken.texture.src);
+  const artwork = await env.prepareGapReferenceImages?.(reference.artwork, {portrait: portraitDefault, token: tokenDefault}) ?? {};
+  if (!env.canWrite() || !env.canWriteGapReference()) throw Error("GM access changed.");
+  const artworkData = {...(artwork.portrait && {img: artwork.portrait}),
+    ...(artwork.token && {"prototypeToken.texture.src": artwork.token})};
+  const actor = prior ?? await env.create("Actor", {...data, ...(artwork.portrait && {img: artwork.portrait}),
+    ...(artwork.token && {prototypeToken: {texture: {src: artwork.token}}})});
+  if (prior && Object.keys(artworkData).length) await prior.update(artworkData);
   if (!actor || actor.getFlag(moduleId, "gapStandardReference") !== phaseKey) throw Error("Could not save the reference Actor.");
   const notes = [
     gapTruebloodNote(packId, binding, "reference", JSON.stringify({sourceActorId: binding.sourceActorId,

@@ -138,9 +138,13 @@ export async function previewGap(file, {systemId, digest, signal} = {}) {
   }
 
   if (usesGapProjectionContract(manifest)) {
-    const {preview, reference} = await previewGapProjection(manifest, file, async path => JSON.parse(decoder.decode(await read(path, 4 * MAX_JSON))), digest);
+    const readProjectionJson = async path => JSON.parse(decoder.decode(await read(path, 16 * MAX_JSON)));
+    const {preview, reference, manifest: frozenManifest} = await previewGapProjection(manifest, file, readProjectionJson, digest);
+    preview.fullArchiveReady = Boolean(frozenManifest);
     signal?.throwIfAborted();
-    reviewedSources.set(preview, {projectionRequired: true, reference});
+    reviewedSources.set(preview, {projectionRequired: true, reference, ...(frozenManifest && {
+      archive: {file, manifest: frozenManifest, json: readProjectionJson, read, paths: [...files.keys()]}
+    })});
     return preview;
   }
 

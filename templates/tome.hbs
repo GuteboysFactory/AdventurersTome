@@ -960,6 +960,7 @@
     <section class="at-adventures" aria-label="Imported adventures">
       <aside class="at-adventures-library at-profile-panel">
         <button type="button" class="at-primary" data-action="openMigration" data-transfer-adventure="true"><i class="fa-solid fa-file-import" aria-hidden="true"></i> Import Adventure</button>
+        {{#if hasRc14Library}}<button type="button" class="at-secondary" data-action="openRc14Library">Open RC14 adventure</button>{{/if}}
         {{#each adventureWorkspace.adventures}}
         <section class="at-adventure-group">
           <h2>{{title}}</h2>

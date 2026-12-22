@@ -79,6 +79,8 @@ import './migration-portraits.js';
       previewGap:function(){return this.previewGap();},
       importGapAdventure:function(){return this.importGapAdventure();},
       importGapReference:function(){return this.importGapReference();},
+      importRc14Archive:function(){return this.importRc14Archive();},
+      openRc14Archive:function(){return this.openRc14Archive();},
       importGapBrief:function(_event,button){return this.importGapBrief(button.dataset.encounterId);},
       openGapBrief:function(){return this.openGapBrief();},
       importGapEncounter:function(_event,button){return this.importGapEncounter(button);},
@@ -107,7 +109,7 @@ import './migration-portraits.js';
       }
       const userRows=(this.importPackage?.privateData?.users||[]).map(source=>({id:source.id,name:source.name,isExportingGM:source.id===this.importPackage.privateData.gmOwnerId,keepPrivate:this.userMapping?.[source.id]===null,createPlayer:this.userMapping?.[source.id]==='new-player',options:(game.users?.contents||[]).map(user=>({id:user.id,name:user.name,selected:this.userMapping?.[source.id]===user.id}))}));
       const canUseGap = game.system.id === "genesys-vtt";
-      return {isGM:true,canUseGap,focusGap:this.focusGap,gapAdventure:canUseGap ? this.gapAdventure : null,gapPreview:canUseGap ? this.gapPreview : null,gapBrief:canUseGap ? this.gapBrief : null,gapEncounter:canUseGap ? this.gapEncounter : null,sceneBackgroundRepairs,sceneBackgroundRepairResult:this.sceneBackgroundRepairResult,contactRepairSummary,...this.tafContext(),gmPrivateBundle:this.gmPrivateBundle,gmPrivateMappings:this.gmPrivateBundle?AdventurersTomeGmPrivateTransfer.mappings(privateEnv(),this.gmPrivateBundle):[],gmPrivateSameWorld:this.gmPrivateBundle?.source.worldId===game.world.id,gmPrivateResult:this.gmPrivateResult,isGmPrivateExport:this.exportKind==='gm-private',isPlayerSafeExport:this.exportKind==='player-safe',isCampaignExport:this.exportKind==='campaign',exportKinds:['campaign','gm-private','portable','player-safe','backup'].map(id=>({id,label:({campaign:'Move campaign (ZIP)','gm-private':'GM Notes & Vault (private JSON)',portable:'Tome content package (JSON)','player-safe':'Player-safe content (JSON)',backup:'Private GM archive (JSON)'})[id],selected:this.exportKind===id})),jsonExport:this.jsonExport,contentText:this.contentText,contentMode:this.contentMode,contentModes:['auto','session','quest','package'].map(id=>({id,selected:this.contentMode===id})),contentPreview:this.contentPreview,contentResult:this.contentResult,isContentImport:Boolean(this.contentPreview||this.contentResult),importHistory:api().getImportHistoryView?.()||[],hasContentUndo:api().hasImportUndo?.(),userRows,hasPrivateData:Boolean(this.importPackage?.privateData),buildVersion:api().migration.revision,isImport:this.activeTab!=='export',isExport:this.activeTab==='export',importFileName:this.importFileName,canDoImport:Boolean(this.importResult?.relationshipsPending)||this.importPlan?.rows.some(row=>Boolean(row.data)&&!completed.has(row.sourceUuid))||Boolean(this.importPlan?.privateData&&(!this.importResult||this.importResult.partial)),busy:this.busy,error:this.error,importProgress:this.importProgress,hasAnalysis:Boolean(m),canDownload:Boolean(m)&&!this.busy,
+      return {isGM:true,canUseGap,focusGap:this.focusGap,gapAdventure:canUseGap ? this.gapAdventure : null,gapPreview:canUseGap ? this.gapPreview : null,gapFull:canUseGap ? this.gapFull : null,gapBrief:canUseGap ? this.gapBrief : null,gapEncounter:canUseGap ? this.gapEncounter : null,sceneBackgroundRepairs,sceneBackgroundRepairResult:this.sceneBackgroundRepairResult,contactRepairSummary,...this.tafContext(),gmPrivateBundle:this.gmPrivateBundle,gmPrivateMappings:this.gmPrivateBundle?AdventurersTomeGmPrivateTransfer.mappings(privateEnv(),this.gmPrivateBundle):[],gmPrivateSameWorld:this.gmPrivateBundle?.source.worldId===game.world.id,gmPrivateResult:this.gmPrivateResult,isGmPrivateExport:this.exportKind==='gm-private',isPlayerSafeExport:this.exportKind==='player-safe',isCampaignExport:this.exportKind==='campaign',exportKinds:['campaign','gm-private','portable','player-safe','backup'].map(id=>({id,label:({campaign:'Move campaign (ZIP)','gm-private':'GM Notes & Vault (private JSON)',portable:'Tome content package (JSON)','player-safe':'Player-safe content (JSON)',backup:'Private GM archive (JSON)'})[id],selected:this.exportKind===id})),jsonExport:this.jsonExport,contentText:this.contentText,contentMode:this.contentMode,contentModes:['auto','session','quest','package'].map(id=>({id,selected:this.contentMode===id})),contentPreview:this.contentPreview,contentResult:this.contentResult,isContentImport:Boolean(this.contentPreview||this.contentResult),importHistory:api().getImportHistoryView?.()||[],hasContentUndo:api().hasImportUndo?.(),userRows,hasPrivateData:Boolean(this.importPackage?.privateData),buildVersion:api().migration.revision,isImport:this.activeTab!=='export',isExport:this.activeTab==='export',importFileName:this.importFileName,canDoImport:Boolean(this.importResult?.relationshipsPending)||this.importPlan?.rows.some(row=>Boolean(row.data)&&!completed.has(row.sourceUuid))||Boolean(this.importPlan?.privateData&&(!this.importResult||this.importResult.partial)),busy:this.busy,error:this.error,importProgress:this.importProgress,hasAnalysis:Boolean(m),canDownload:Boolean(m)&&!this.busy,
         importPlan:this.importPlan?{warnings:this.importPlan.warnings,excludedSystemEntries:this.importPlan.excludedSystemEntries}:null,importResult:this.importResult,hasPackage:Boolean(this.importPackage),unsupportedGroups:[...unsupported.values()],showAllMappings:Boolean(this.showAllMappings),targetWorld:game.world.title||game.world.id,targetId:game.system.id,
         importReadyCount:this.importPlan?.rows.filter(row=>!completed.has(row.sourceUuid)&&(row.status==='ready'||row.approved)).length||0,skippedDefinitionCount:this.importPlan?.rows.filter(row=>row.intentionalExclusion).length||0,importExceptionCount:this.importPlan?.rows.filter(row=>row.status!=='ready'&&!row.intentionalExclusion&&!row.approved).length||0,
         importRows:this.importPlan?.rows.map((row,index)=>({row,index})).filter(({row})=>this.showAllMappings||row.sourceUuid===this.contactEditSource||(row.status!=='ready'&&row.status!=='unsupported'&&!row.approved&&!(tafBatchMode&&!row.choice.tafTransfer&&['Actor','Item'].includes(row.type)))).map(({row,index})=>({...row,index,collapseDetails:tafBatchMode&&row.sourceUuid!==this.contactEditSource,contactRepairs:[...(row.contactRepairs||[])].sort(byRole).map(repair=>({...repair,options:(this.importPackage?.documents||[]).filter(entry=>entry.documentType==='Actor'&&!entry.packId&&entry.sourceUuid!==row.sourceUuid&&!AdventurersTomeMigrationCore.systemLibraryCopy(entry.sourceData)).map(entry=>({uuid:entry.sourceUuid,name:entry.name,selected:repair.selectedUuid===entry.sourceUuid})).sort((a,b)=>a.name.localeCompare(b.name))})),preview:row.data?JSON.stringify(row.data,null,2):'',isTafActor:row.type==='Actor'&&this.importPackage?.manifest.source.systemId==='taf'&&game.system.id==='realm-guard',canImport:Boolean(row.data),isCharacter:row.choice.type==='character',isNpc:row.choice.type==='npc',suggestions:this.mappingSuggestions(row)}))||[],
@@ -220,6 +222,7 @@ import './migration-portraits.js';
       const file = (this.element?.[0] || this.element).querySelector('[name="gapPackage"]')?.files?.[0];
       this.focusGap = true;
       this.gapAdventure = null;
+      this.gapFull = null;
       this.gapPreview = null;
       this.gapBrief = null;
       this.gapEncounter = null;
@@ -256,6 +259,37 @@ import './migration-portraits.js';
           ? "Reference Actor reused. Your existing play state was preserved."
           : "Reference Actor created. The encounter and introduction are ready for GM review in Private Vault."]};
       });
+    }
+
+    async importRc14Archive() {
+      gm();
+      if (game.system.id !== "genesys-vtt" || this.busy || !this.gapPreview?.fullArchiveReady) return;
+      return this.run(async signal => {
+        const {getGapAdventureSource} = await import("./gap-preview.mjs");
+        const {installGapReference} = await import("./gap-projection-import.mjs");
+        const {inspectRc14, rememberRc14} = await import("./gap-rc14-workspace.mjs");
+        const {saveRc14Archive} = await import("./gap-rc14-archive.mjs");
+        const source = getGapAdventureSource(this.gapPreview), env = this.gapInstallEnv(signal);
+        if (!source?.archive || !env.canWriteGapReference()) throw Error("Open Private Vault as the active GM before importing RC14.");
+        const model = await inspectRc14(source.archive);
+        signal.throwIfAborted();
+        const {entry, reused} = await saveRc14Archive(source.archive.file, {packId: this.gapPreview.id,
+          title: this.gapPreview.title, version: this.gapPreview.version}, signal, env.progress);
+        rememberRc14(entry.id, model);
+        let actorIssue = "";
+        try {
+          await installGapReference(source.reference, this.gapPreview.id, env);
+        } catch (error) {
+          actorIssue = error.message;
+        }
+        this.gapFull = {id: entry.id, reused, chapters: model.chapters.length, encounters: model.encounterCount,
+          areas: model.areaCount, maps: model.mapCount, profiles: model.profileCount, rewards: model.rewardCount, actorIssue};
+      });
+    }
+
+    async openRc14Archive() {
+      gm();
+      if (this.gapFull?.id) return (await import("./gap-rc14-workspace.mjs")).openRc14Workspace(this.gapFull.id);
     }
 
     gapInstallEnv(signal, {repairPrivateAttacks = false, updateCampaignInfo = false} = {}) {
@@ -307,6 +341,12 @@ import './migration-portraits.js';
         });
       }
       return {canWrite, digest, repairPrivateAttacks,
+        prepareGapReferenceImages: async (bindings, selected) => {
+          const {getGapAdventureSource} = await import("./gap-preview.mjs");
+          const {prepareRc14ProjectionImages} = await import("./gap-rc14-workspace.mjs");
+          const archive = getGapAdventureSource(this.gapPreview)?.archive;
+          return prepareRc14ProjectionImages(archive, bindings, selected, digest, canWrite);
+        },
         canWriteGapReference: () => canWrite() && game.users.activeGM?.id === userId &&
           api()?.privateVault?.allowed() === true && typeof api()?.privateVault?.saveNotesBatch === "function" &&
           Boolean(CONFIG.Actor.dataModels.npc && CONFIG.Item.dataModels.weapon && CONFIG.Item.dataModels.armor),

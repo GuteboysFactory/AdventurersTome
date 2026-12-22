@@ -5268,6 +5268,7 @@ class AdventurersTomeApp extends HandlebarsApplicationMixin(ApplicationV2) {
       openAdventureDocument: this._onOpenAdventureDocument,
       openGapPrivateSource: this._onOpenGapPrivateSource,
       approveGapAttack: this._onApproveGapAttack,
+      openRc14Library: this._onOpenRc14Library,
       openAdventureMapStudio: this._onOpenAdventureMapStudio,
       editProfile: this._onEditProfile,
       cancelProfileEdit: this._onCancelProfileEdit,
@@ -6252,6 +6253,8 @@ class AdventurersTomeApp extends HandlebarsApplicationMixin(ApplicationV2) {
       isMyChronicle: this.activeTab === "myChronicle" && !game.user.isGM,
       isPlayerSignals: this.activeTab === "campaignToolsSignals" && game.user.isGM,
       canUseAdventures: game.user.isGM && game.system.id === "genesys-vtt",
+      hasRc14Library: game.user.isGM && game.system.id === "genesys-vtt" && this.activeTab === "campaignToolsAdventures" &&
+        (await import("./gap-rc14-archive.mjs")).rc14Archives().length > 0,
       isCampaignToolsAdventures: game.user.isGM && game.system.id === "genesys-vtt" && this.activeTab === "campaignToolsAdventures",
       adventureWorkspace: game.user.isGM && game.system.id === "genesys-vtt" && this.activeTab === "campaignToolsAdventures"
         ? (await import("./gap-workspace.mjs")).readAdventureWorkspace(game, this.activeAdventureEncounterId, undefined,
@@ -7285,6 +7288,18 @@ class AdventurersTomeApp extends HandlebarsApplicationMixin(ApplicationV2) {
     });
     this.activeAdventureEncounterId = brief.id;
     await this.render({parts: ["main"]});
+  }
+
+  static async _onOpenRc14Library() {
+    if (!game.user.isGM || game.system.id !== "genesys-vtt") return;
+    try {
+      const {rc14Archives} = await import("./gap-rc14-archive.mjs");
+      const entry = rc14Archives().at(-1);
+      if (!entry) throw Error("Unlock Private Vault and import RC14 first.");
+      return await (await import("./gap-rc14-workspace.mjs")).openRc14Workspace(entry.id);
+    } catch (error) {
+      ui.notifications.warn(error.message);
+    }
   }
 
   static async _onOpenGapPrivateSource(_event, target) {

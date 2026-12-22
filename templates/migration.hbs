@@ -22,7 +22,16 @@
       {{#if gapPreview}}
       <h3>{{gapPreview.title}} · {{gapPreview.version}}</h3>
       {{#if gapPreview.projected}}
+      {{#if gapPreview.fullArchiveReady}}
+      <p>Install RC14 in Private Vault. The package keeps conditional profiles and rewards as GM preparations. Only the approved Gute profile creates an Actor.</p>
+      <button type="button" class="at-migration-primary" data-action="importRc14Archive" {{#if busy}}disabled{{/if}}>Import Adventure</button>
+      {{#if busy}}<p data-gap-progress role="status">Checking RC14 and saving the private adventure…</p>{{/if}}
+      {{#if gapFull}}<p role="status">{{#if gapFull.reused}}Adventure already installed{{else}}Adventure installed{{/if}} · {{gapFull.chapters}} chapters · {{gapFull.encounters}} encounter plans · {{gapFull.areas}} areas · {{gapFull.maps}} GM maps · {{gapFull.profiles}} profiles · {{gapFull.rewards}} reward plans.</p>
+      {{#if gapFull.actorIssue}}<p class="at-migration-notice">{{gapFull.actorIssue}}</p>{{/if}}
+      <button type="button" data-action="openRc14Archive">Open RC14 in Tome</button>{{/if}}
+      {{else}}
       <p class="at-migration-notice" role="status">Full installation is blocked for {{gapPreview.projectionContract}}. This package needs its Standard and Protected import rules.</p>
+      {{/if}}
       {{#if gapPreview.referenceReady}}
       <p>{{gapPreview.profileCount}} profile bindings · {{gapPreview.encounterCount}} encounter plans. The reference test imports only Gute into a fresh test world.</p>
       <button type="button" class="at-migration-primary" data-action="importGapReference" {{#if busy}}disabled{{/if}}>Import Gute test profile</button>
