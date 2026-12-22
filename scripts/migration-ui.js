@@ -269,7 +269,7 @@ import './migration-portraits.js';
         const {installGapReference} = await import("./gap-projection-import.mjs");
         const {planRc14Actors, installRc14Actors} = await import("./gap-rc14-actors.mjs");
         const {inspectRc14, rememberRc14} = await import("./gap-rc14-workspace.mjs");
-        const {saveRc14Archive} = await import("./gap-rc14-archive.mjs");
+        const {saveRc14Archive, saveRc14GmActorNames} = await import("./gap-rc14-archive.mjs");
         const source = getGapAdventureSource(this.gapPreview), env = this.gapInstallEnv(signal);
         if (!source?.archive || !env.canWriteGapReference()) throw Error("Open Private Vault as the active GM before importing RC14.");
         const model = await inspectRc14(source.archive);
@@ -278,6 +278,8 @@ import './migration-portraits.js';
         const {entry, reused} = await saveRc14Archive(source.archive.file, {packId: this.gapPreview.id,
           title: this.gapPreview.title, version: this.gapPreview.version}, signal, env.progress);
         rememberRc14(entry.id, model);
+        await saveRc14GmActorNames(Object.fromEntries(plan.actors.filter(row => row.gmName)
+          .map(row => [row.document._id, row.gmName])), signal);
         const actorReport = await installRc14Actors(plan, env, this.gapPreview.title);
         let actorIssue = "";
         try {

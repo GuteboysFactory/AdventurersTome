@@ -1,5 +1,6 @@
 const ID = "adventurers-tome";
 const keyName = "gapRc14ArchivesV1";
+const actorNamesKey = "gapRc14GmActorNamesV1";
 const blockSize = 2 * 1024 * 1024;
 const maximum = 512 * 1024 * 1024;
 const getAPI = () => game.modules.get(ID)?.api;
@@ -28,6 +29,26 @@ export function rc14ArchiveAccess() {
 
 export function rc14Archives() {
   return rc14ArchiveAccess() ? JSON.parse(vault().get(keyName)).archives ?? [] : [];
+}
+
+export function rc14GmActorNames() {
+  if (!rc14ArchiveAccess()) return {};
+  return JSON.parse(vault().get(actorNamesKey));
+}
+
+export async function saveRc14GmActorNames(names, signal) {
+  if (!Object.keys(names).length) return;
+  const stamp = owner(), secure = vault();
+  requireAccess(stamp, true);
+  await secure.refresh();
+  signal?.throwIfAborted();
+  requireAccess(stamp, true);
+  if (vault() !== secure) throw Error("Private Vault changed during import.");
+  const previous = rc14GmActorNames();
+  if (Object.entries(names).every(([id, name]) => previous[id] === name)) return;
+  await secure.set(actorNamesKey, JSON.stringify({...previous, ...names}));
+  requireAccess(stamp, true);
+  Hooks.callAll("adventurersTomeRc14GmActorNamesChanged");
 }
 
 function requireAccess(stamp, active = false) {

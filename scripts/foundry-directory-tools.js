@@ -1,13 +1,33 @@
 import {ownershipLevel,ownershipLevels} from './people-ownership.mjs';
+import {rc14GmActorNames} from './gap-rc14-archive.mjs';
 
 const ID='adventurers-tome';
 const types=['Actor','Item','JournalEntry','Scene','RollTable','Cards'];
 const views=new Map(), mounted=new WeakSet();
+const privateLabels=new Map();
 const tome=()=>game.modules.get(ID)?.api;
 const esc=value=>foundry.utils.escapeHTML(String(value??''));
 const dialog=()=>foundry.applications.api.DialogV2;
 const fail=error=>ui.notifications.error(error.message);
 const scope=()=>`${game.world.id}:${game.user.id}`;
+
+function paintPrivateActorLabel(label, actor, names){
+  if(!label||actor?.name!=='Protected NPC'||!actor.getFlag(ID,'gapProtectedNpc'))return;
+  privateLabels.set(label,{actorId:actor.id, original:actor.name});
+  label.textContent=names[actor.id]||actor.name;
+}
+
+function prunePrivateActorLabels(){
+  for(const label of privateLabels.keys())if(!label.isConnected)privateLabels.delete(label);
+}
+
+function refreshPrivateActorLabels(){
+  prunePrivateActorLabels();
+  const names=rc14GmActorNames();
+  for(const [label,{actorId,original}] of privateLabels){
+    label.textContent=names[actorId]||original;
+  }
+}
 
 function ownershipRows(entry){
   return game.users.contents.filter(user=>!user.isGM).map(user=>{
@@ -68,6 +88,8 @@ function decorate(app,html){
   const collection=app.collection;
   const list=root?.querySelector('.directory-list');
   if(!list||!collection||!types.includes(app.documentName)||game.packs.get(collection.collection)===collection)return;
+  prunePrivateActorLabels();
+  const names=app.documentName==='Actor'?rc14GmActorNames():{};
   const key=`${scope()}:${app.documentName}`;
   const state=views.get(key)||{ids:new Set(),selecting:false};views.set(key,state);
   for(const id of state.ids)if(!collection.get(id))state.ids.delete(id);
@@ -86,6 +108,10 @@ function decorate(app,html){
   for(const row of list.querySelectorAll('.directory-item[data-entry-id]')){
     const entry=collection.get(row.dataset.entryId);
     if(!entry||entry.pack)continue;
+    if(app.documentName==='Actor'){
+      const label=row.querySelector('.entry-name a, a.entry-name')??row.querySelector('.entry-name');
+      paintPrivateActorLabel(label,entry,names);
+    }
     if(!row.querySelector('[data-tome-directory-check]')){
       const box=document.createElement('input');box.type='checkbox';box.dataset.tomeDirectoryCheck=entry.id;
       box.setAttribute('aria-label',`Select ${entry.name}`);row.prepend(box);
@@ -131,3 +157,14 @@ function decorate(app,html){
 }
 
 Hooks.on('renderDocumentDirectory',decorate);
+Hooks.on('renderApplicationV2',(app,html)=>{
+  if(!game.user?.isGM||game.system.id!=='genesys-vtt')return;
+  const actor=app.document??app.actor;
+  if(actor?.documentName!=='Actor'||actor.name!=='Protected NPC'||!actor.getFlag(ID,'gapProtectedNpc'))return;
+  const root=app.element??html;
+  const names=rc14GmActorNames();
+  paintPrivateActorLabel(root?.querySelector('.window-title'),actor,names);
+});
+for(const hook of ['adventurersTomeVaultLockChanged','adventurersTomeRc14GmActorNamesChanged','updateUser','closeGame']){
+  Hooks.on(hook,refreshPrivateActorLabels);
+}

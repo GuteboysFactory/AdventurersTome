@@ -140,7 +140,8 @@ export async function planRc14Actors(archive, reference, env) {
       const role = roleFolders[data.system.role];
       folderPath = knownFolders.has(declared) ? declared : data.type === "monster" ? "Monsters/" + role : role;
     }
-    actors.push({profileId:profile.id, document, artwork, protectedActor, saved, items, folderPath});
+    const gmName = protectedActor && typeof profile.name === "string" ? profile.name.trim() : "";
+    actors.push({profileId:profile.id, document, artwork, protectedActor, saved, items, folderPath, gmName});
   }
   return {actors, issues, retired};
 }
