@@ -277,10 +277,12 @@ import './migration-portraits.js';
         const {planRc14Actors, installRc14Actors} = await import("./gap-rc14-actors.mjs");
         const {inspectRc14, rememberRc14} = await import("./gap-rc14-workspace.mjs");
         const {saveRc14Archive, saveRc14GmActorNames} = await import("./gap-rc14-archive.mjs");
+        const {planRc14Vault, saveRc14Vault} = await import("./gap-rc14-vault.mjs");
         const source = getGapAdventureSource(this.gapPreview), env = this.gapInstallEnv(signal);
         if (!source?.archive || !env.canWriteGapReference()) throw Error("Open Private Vault as the active GM before importing RC14.");
         const model = await inspectRc14(source.archive);
         const plan = await planRc14Actors(source.archive, source.reference, env, protectedProfiles);
+        const privatePlan = await planRc14Vault(source.archive, plan, env.digest);
         signal.throwIfAborted();
         const {entry, reused} = await saveRc14Archive(source.archive.file, {packId: this.gapPreview.id,
           title: this.gapPreview.title, version: this.gapPreview.version}, signal, env.progress);
@@ -288,6 +290,25 @@ import './migration-portraits.js';
         await saveRc14GmActorNames(Object.fromEntries(plan.actors.filter(row => row.gmName)
           .map(row => [row.document._id, row.gmName])), signal);
         const actorReport = await installRc14Actors(plan, env, this.gapPreview.title);
+        const standardNames = new Map(plan.actors.filter(row => !row.protectedActor).flatMap(({document}) => {
+          const actor = game.actors.get(document._id);
+          return actor?.getFlag(ID,"gapStandardReference") === document.flags[ID].gapStandardReference &&
+            actor.getFlag(ID,"gapProtectedNpc") !== true && actor.name !== "Protected NPC" ? [[actor.id,actor.name]] : [];
+        }));
+        for (const scene of game.scenes.contents) {
+          const tokenUpdates = scene.tokens.contents.flatMap(token => {
+            const name = standardNames.get(token.actorId);
+            if (!name) return [];
+            const tokenName = token.name === "Protected NPC";
+            const deltaName = !token.actorLink && token.delta?.name === "Protected NPC";
+            return tokenName || deltaName ? [{_id:token.id,...(tokenName && {name}),...(deltaName && {"delta.name":name})}] : [];
+          });
+          if (!tokenUpdates.length) continue;
+          if (!env.canWriteGapReference()) throw Error("The GM or Vault session changed.");
+          await scene.updateEmbeddedDocuments("Token",tokenUpdates);
+        }
+        env.progress("Linking private profiles and references to Actors…");
+        const vaultReport = await saveRc14Vault(this.gapPreview.id, privatePlan, env, api()?.privateVault);
         let actorIssue = "";
         try {
           await installGapReference(source.reference, this.gapPreview.id, env);
@@ -295,7 +316,7 @@ import './migration-portraits.js';
           actorIssue = error.message;
         }
         this.gapFull = {id: entry.id, reused, chapters: model.chapters.length, encounters: model.encounterCount,
-          areas: model.areaCount, maps: model.mapCount, profiles: model.profileCount, rewards: model.rewardCount, actorIssue, actorReport};
+          areas: model.areaCount, maps: model.mapCount, profiles: model.profileCount, rewards: model.rewardCount, actorIssue, actorReport, vaultReport};
       });
     }
 

@@ -34,6 +34,8 @@
       {{#if gapFull}}<p role="status">{{#if gapFull.reused}}Adventure already installed{{else}}Adventure installed{{/if}} · {{gapFull.chapters}} chapters · {{gapFull.encounters}} encounter plans · {{gapFull.areas}} areas · {{gapFull.maps}} GM maps · {{gapFull.profiles}} profiles · {{gapFull.rewards}} reward plans.</p>
       <p>{{gapFull.actorReport.created}} Actors created · {{gapFull.actorReport.reused}} preserved · {{gapFull.actorReport.items}} Items added · {{gapFull.actorReport.protected}} protected Actors · {{gapFull.actorReport.retired}} retired or held references{{#if gapFull.actorReport.upgraded}} · {{gapFull.actorReport.upgraded}} upgraded to Standard{{/if}}{{#if gapFull.actorReport.moved}} · {{gapFull.actorReport.moved}} moved to adventure folders{{/if}}.</p>
       {{#if gapFull.actorIssue}}<p class="at-migration-notice">{{gapFull.actorIssue}}</p>{{/if}}
+      {{#if gapFull.vaultReport}}<p>{{gapFull.vaultReport.actors}} Actors linked to {{gapFull.vaultReport.notes}} Private Vault records.</p>
+      {{#each gapFull.vaultReport.issues}}<p class="at-migration-notice">{{this}}</p>{{/each}}{{/if}}
       {{#if gapFull.actorReport.issues.length}}<details><summary>{{gapFull.actorReport.issues.length}} Actor import issues</summary>{{#each gapFull.actorReport.issues}}<p>{{name}} · {{reason}}</p>{{/each}}</details>{{/if}}
       <button type="button" data-action="openRc14Archive">Open RC14 in Tome</button>{{/if}}
       {{else}}

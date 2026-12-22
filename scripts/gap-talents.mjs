@@ -92,11 +92,14 @@ export async function embedGapTalents(actor, plan, env) {
 export async function saveGapTalentReferences(source, references, env) {
   if (!references.length) return;
   if (!env.canWrite() || !env.writeTalentReferences) throw Error("GAP talent references require the Private Vault.");
-  const notes = await Promise.all(references.map(async reference => ({
-    id: "gap-talent-" + (await env.digest(new TextEncoder().encode(reference.id))).slice(0, 24),
+  await env.writeTalentReferences(source, await gapTalentReferenceNotes(references, env.digest));
+}
+
+export async function gapTalentReferenceNotes(references, digest) {
+  return Promise.all(references.map(async reference => ({
+    id: "gap-talent-" + (await digest(new TextEncoder().encode(reference.id))).slice(0, 24),
     title: reference.name, body: reference.notes, type: "reminder", status: "open",
     gapTalent: JSON.stringify({sourceId: reference.id, assignmentId: reference.assignmentId, section: reference.section,
       rank: reference.rank, enabled: reference.enabled, item: reference.item, eventRules: reference.eventRules ?? []})
   })));
-  await env.writeTalentReferences(source, notes);
 }

@@ -14,7 +14,8 @@ export function createGenesysPrivateNpc({vault, session, resolveActor, watch}) {
         if (!allowed() || !sections.has(section)) return unavailable();
         const owner = session();
         const store = vault();
-        const actor = resolveActor(ref);
+        const actor = await resolveActor(ref);
+        if (!allowed() || session() !== owner || vault() !== store) return unavailable();
         if (!actor) return {status: "not-found"};
         if (section === "characterProfile") {
           const entries = viewGapCharacterProfile(store, actor).filter(row => !row.isCandidate)
@@ -24,13 +25,18 @@ export function createGenesysPrivateNpc({vault, session, resolveActor, watch}) {
         }
         const entries = [];
         for (const note of store.notes(actor)) {
+          if (section === "gmInstructions" && note.gapTrueblood?.kind === "reference" && typeof note.gapTrueblood.sourceId === "string") {
+            entries.push({assignmentId:note.id, definitionId:note.gapTrueblood.sourceId,
+              title:note.title, text:note.body, use:"gm-reference"});
+            continue;
+          }
           const attack = section === "gmInstructions" && typeof note.gapAttack === "string";
           if (!attack && typeof note.gapTalent !== "string") continue;
           let metadata;
           try { metadata = JSON.parse(attack ? note.gapAttack : note.gapTalent); }
           catch { continue; }
           if (attack && typeof metadata?.sourceId === "string") {
-            entries.push({assignmentId: metadata.sourceId, definitionId: metadata.sourceId,
+            entries.push({assignmentId: metadata.referenceOnly ? note.id : metadata.sourceId, definitionId: metadata.sourceId,
               title: note.title, text: note.body, use: "gm-reference"});
             continue;
           }

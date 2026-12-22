@@ -73,6 +73,18 @@ test("private NPC bridge keeps assignments in their own sections and checks the 
   assert.equal(listener, null);
 });
 
+test("RC14 private references stay readable without offering attack authorization", async () => {
+  const actor = {uuid:"Actor.stable"};
+  const vault = {allowed:() => true, notes:() => [
+    {id:"attack-note", title:"Private attack", body:"Manual", gapAttack:JSON.stringify({sourceId:"attack",referenceOnly:true})},
+    {id:"reference-note", title:"Introduction for GM review", body:"Private", gapTrueblood:{kind:"reference",sourceId:"intro"}}
+  ]};
+  const bridge = createGenesysPrivateNpc({vault:() => vault,session:() => "gm",resolveActor:async () => actor});
+  const {entries} = await bridge.read({actorUuid:actor.uuid},"gmInstructions");
+  assert.deepEqual(entries.map(row => [row.assignmentId,row.definitionId,row.use]),
+    [["attack-note","attack","gm-reference"],["reference-note","intro","gm-reference"]]);
+});
+
 test("GAP talent assignments deduplicate across source forms and keep GM guidance off the Actor", async () => {
   const actor = {
     id: "npc",

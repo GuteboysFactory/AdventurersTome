@@ -176,7 +176,7 @@ export async function planRc14Actors(archive, reference, env, protectedProfiles 
       folderPath = knownFolders.has(declared) ? declared : data.type === "monster" ? "Monsters/" + role : role;
     }
     const gmName = protectedActor && typeof profile.name === "string" ? profile.name.trim() : "";
-    actors.push({profileId:profile.id, document, artwork, protectedActor, saved, items, folderPath, gmName,
+    actors.push({profileId:profile.id, sourceActorId:row.sourceActorId, profilePath:row.path, document, artwork, protectedActor, saved, items, folderPath, gmName,
       wasPlaceholder, approvedStart, replacedUnarmed});
   }
   return {actors, issues, retired};
@@ -238,11 +238,14 @@ export async function installRc14Actors(plan, env, title) {
         const changes = {...(config.portrait && {img:config.portrait}),
           ...(config.token && {"prototypeToken.texture.src":config.token}),
           ...(move && {folder})};
+        if (!entry.protectedActor && saved.name === "Protected NPC") changes.name = document.name;
+        if (!entry.protectedActor && saved.prototypeToken?.name === "Protected NPC") {
+          changes["prototypeToken.name"] = changes.name ?? saved.name;
+        }
         const stored = saved.getFlag(ID,"gapRc14NpcPolicy");
         if (upgrade) {
           const {wounds,strain,minionGroup,...mechanics} = document.system;
           Object.assign(changes,{
-            ...(saved.name === "Protected NPC" && {name:document.name}),
             ...Object.fromEntries(Object.entries(mechanics).map(([field,value]) => ["system."+field,value])),
             "system.wounds.threshold":wounds.threshold,
             "system.strain.threshold":strain.threshold,

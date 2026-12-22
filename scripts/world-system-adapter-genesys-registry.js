@@ -151,7 +151,15 @@ function atGrPrivateNpcActor(ref, vault) {
   const marker = game.journal?.find(document => document.getFlag(ATGR_MODULE, "gapAdventure")?.id === ref.packId);
   const privateRows = marker ? vault.notes(marker).filter(note => note.gapTrueblood?.kind === "actor" &&
     note.gapTrueblood.packId === ref.packId && note.gapTrueblood.sourceId === ref.sourceId) : [];
-  return privateRows.length === 1 ? atGrPrivateNpcActor({actorUuid: privateRows[0].gapTrueblood.actorUuid}) : null;
+  if (privateRows.length) return privateRows.length === 1 ? atGrPrivateNpcActor({actorUuid: privateRows[0].gapTrueblood.actorUuid}) : null;
+  return import("./gap-rc14-actors.mjs").then(async ({rc14ActorId}) => {
+    const id = await rc14ActorId(ref.packId,ref.sourceId,AdventurersTomeMigrationCore.digest);
+    if (!vault.allowed()) return null;
+    const actor = atGrPrivateNpcActor({actorUuid:"Actor." + id});
+    if (!actor?.getFlag(ATGR_MODULE,"gapStandardReference")) return null;
+    return vault.notes(actor).some(note => note.gapCharacterProfile?.packId === ref.packId &&
+      note.gapCharacterProfile.actorId === ref.sourceId) ? actor : null;
+  });
 }
 
 function atGrWatchPrivateNpc(invalidate) {
