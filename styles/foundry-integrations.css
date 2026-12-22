@@ -185,3 +185,20 @@
 .at-marker-scene-picker [data-marker-scene-list] label[hidden] {
   display: none;
 }
+[data-tome-gm-profile] {
+  display: flow-root;
+  margin: 0.5rem;
+  padding: 0.65rem;
+  border: 1px solid currentColor;
+  border-radius: 0.3rem;
+}
+
+[data-tome-gm-profile] img {
+  float: inline-start;
+  margin-inline-end: 0.75rem;
+  object-fit: cover;
+}
+
+[data-tome-gm-profile] p {
+  margin-block: 0.25rem;
+}

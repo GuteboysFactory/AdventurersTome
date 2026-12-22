@@ -231,6 +231,11 @@ import './migration-portraits.js';
         this.gapPreview = await previewGap(file, {
           systemId: game.system.id, digest: AdventurersTomeMigrationCore.digest, signal
         });
+        for (const choice of this.gapPreview.protectionChoices ?? []) {
+          const actor = game.actors.get(choice.actorId);
+          choice.checked = actor?.getFlag(ID, "gapRc14ProtectionSelected") === true;
+          choice.materialized = actor?.getFlag(ID, "gapRc14NpcPolicy") && actor.getFlag(ID, "gapProtectedNpc") !== true;
+        }
       });
     }
 
@@ -264,6 +269,8 @@ import './migration-portraits.js';
     async importRc14Archive() {
       gm();
       if (game.system.id !== "genesys-vtt" || this.busy || !this.gapPreview?.fullArchiveReady) return;
+      const root = this.element?.[0] || this.element;
+      const protectedProfiles = new Set([...root.querySelectorAll('input[name="rc14ProtectedProfile"]:checked')].map(input => input.value));
       return this.run(async signal => {
         const {getGapAdventureSource} = await import("./gap-preview.mjs");
         const {installGapReference} = await import("./gap-projection-import.mjs");
@@ -273,7 +280,7 @@ import './migration-portraits.js';
         const source = getGapAdventureSource(this.gapPreview), env = this.gapInstallEnv(signal);
         if (!source?.archive || !env.canWriteGapReference()) throw Error("Open Private Vault as the active GM before importing RC14.");
         const model = await inspectRc14(source.archive);
-        const plan = await planRc14Actors(source.archive, source.reference, env);
+        const plan = await planRc14Actors(source.archive, source.reference, env, protectedProfiles);
         signal.throwIfAborted();
         const {entry, reused} = await saveRc14Archive(source.archive.file, {packId: this.gapPreview.id,
           title: this.gapPreview.title, version: this.gapPreview.version}, signal, env.progress);

@@ -1,10 +1,11 @@
 import {ownershipLevel,ownershipLevels} from './people-ownership.mjs';
-import {rc14GmActorNames} from './gap-rc14-archive.mjs';
+import {rc14ArchiveAccess,rc14GmActorNames} from './gap-rc14-archive.mjs';
 
 const ID='adventurers-tome';
 const types=['Actor','Item','JournalEntry','Scene','RollTable','Cards'];
 const views=new Map(), mounted=new WeakSet();
 const privateLabels=new Map();
+const privateProfiles=new Map();
 const tome=()=>game.modules.get(ID)?.api;
 const esc=value=>foundry.utils.escapeHTML(String(value??''));
 const dialog=()=>foundry.applications.api.DialogV2;
@@ -26,6 +27,55 @@ function refreshPrivateActorLabels(){
   const names=rc14GmActorNames();
   for(const [label,{actorId,original}] of privateLabels){
     label.textContent=names[actorId]||original;
+  }
+  for(const [panel,imageUrl] of privateProfiles){
+    if(panel.isConnected&&rc14ArchiveAccess())continue;
+    if(imageUrl)URL.revokeObjectURL(imageUrl);
+    panel.remove();
+    privateProfiles.delete(panel);
+  }
+}
+
+async function showPrivateProfile(root,actor){
+  if(!rc14ArchiveAccess())return;
+  const content=root?.querySelector('.window-content');
+  if(!content||content.querySelector('[data-tome-gm-profile]'))return;
+  const panel=document.createElement('section');
+  panel.dataset.tomeGmProfile='';
+  panel.setAttribute('aria-label','Tome · GM profile');
+  const add=(tag,text)=>{
+    const node=document.createElement(tag);
+    node.textContent=text;panel.append(node);return node;
+  };
+  add('p','Loading protected GM profile…');
+  content.prepend(panel);
+  privateProfiles.set(panel,null);
+  try{
+    const {loadRc14GmProfile}=await import('./gap-rc14-workspace.mjs');
+    const data=await loadRc14GmProfile(actor.token?.actorId??actor.id);
+    if(!panel.isConnected||!rc14ArchiveAccess())return;
+    if(!data){panel.remove();privateProfiles.delete(panel);return;}
+    panel.replaceChildren();
+    const {profile,image}=data;
+    if(image){
+      const url=URL.createObjectURL(image);
+      privateProfiles.set(panel,url);
+      const portrait=document.createElement('img');
+      portrait.src=url;portrait.alt=profile.name;portrait.width=90;portrait.height=90;
+      panel.append(portrait);
+    }
+    add('h3',profile.name+' · GM profile');
+    add('p','GAP source values for GM reference. Genesys rolls use the values on the Actor below.');
+    add('p',[profile.genesysRole,
+      'Wound threshold '+profile.health.woundThreshold,
+      ...(profile.health.strainThreshold!=null?['Strain threshold '+profile.health.strainThreshold]:[]),
+      'Soak '+profile.soak,'Defense '+profile.defense.melee+' / '+profile.defense.ranged].join(' · '));
+    const stats=Object.entries(profile.characteristics).map(([skill,value])=>skill.charAt(0).toUpperCase()+skill.slice(1)+' '+value);
+    add('p',stats.join(' · '));
+    if(profile.skills.length)add('p','Skills · '+profile.skills.map(skill=>skill.id+' '+skill.rank).join(', '));
+    if(profile.attacks.length)add('p','Attacks · '+profile.attacks.map(attack=>attack.name+' (Damage '+attack.damage+', Critical '+attack.criticalRating+', '+attack.range+')').join(', '));
+  }catch{
+    if(panel.isConnected&&rc14ArchiveAccess())panel.textContent='The protected GM profile could not be loaded.';
   }
 }
 
@@ -164,7 +214,9 @@ Hooks.on('renderApplicationV2',(app,html)=>{
   const root=app.element??html;
   const names=rc14GmActorNames();
   paintPrivateActorLabel(root?.querySelector('.window-title'),actor,names);
+  if(names[actor.token?.actorId??actor.id])void showPrivateProfile(root,actor);
 });
 for(const hook of ['adventurersTomeVaultLockChanged','adventurersTomeRc14GmActorNamesChanged','updateUser','closeGame']){
   Hooks.on(hook,refreshPrivateActorLabels);
 }
+Hooks.on('closeApplicationV2',refreshPrivateActorLabels);

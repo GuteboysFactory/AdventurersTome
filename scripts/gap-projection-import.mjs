@@ -63,6 +63,14 @@ export async function previewGapProjection(manifest, file, json, digest) {
   preview.referenceReady = true;
   preview.profileCount = bindings.records.length;
   preview.encounterCount = encounters.records.length;
+  preview.protectionChoices = (await Promise.all(bindings.records.filter(row => row.profileMode === "Protected" &&
+    !row.identityConflictQuarantine && preparations.records.some(p => p.profileId === row.profileId &&
+      p.disposition !== "retired-reference-no-independent-actor")).map(async row => {
+    const data = await json(row.path);
+    if (data.id !== row.profileId || !privateRecord(data) || !text(data.name)) throw Error("Invalid protected profile option.");
+    const actorId = (await digest(encode([manifest.id,row.sourceActorId,"actor"]))).slice(0,16);
+    return {id:row.profileId, actorId, name:data.name};
+  }))).sort((a,b) => a.name.localeCompare(b.name));
   return {preview, reference: {binding, profile, encounter, reveal, actor, artwork},
     manifest};
 }

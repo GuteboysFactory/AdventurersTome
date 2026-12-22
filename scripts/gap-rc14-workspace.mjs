@@ -7,6 +7,7 @@ const ID = "adventurers-tome";
 const api = () => game.modules.get(ID).api;
 const esc = value => String(value ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"})[c]);
 const cache = new Map(), openWindows = new Set();
+const profileSources = new Map();
 const by = (rows, key) => new Map(rows.map(row => [row[key], row]));
 const content = row => JSON.stringify(row, null, 2);
 const groups = ["Encounters", "Areas", "Profiles", "GM maps", "Rewards", "Reveal", "Chapter plans", "Items", "Talents", "Adventure content", "Magic and summons", "Manual rules", "Private indexes"];
@@ -128,6 +129,48 @@ export function rememberRc14(id, model) {
   assertPrivate();
   cache.clear();
   cache.set(id, model);
+  profileSources.delete(id);
+}
+
+export async function loadRc14GmProfile(actorId) {
+  assertPrivate();
+  const digest = AdventurersTomeMigrationCore.digest;
+  for (const entry of rc14Archives().slice().reverse()) {
+    let task = profileSources.get(entry.id);
+    if (!task) {
+      task = (async () => {
+        const cached = cache.get(entry.id);
+        const archive = cached?.archive ?? getGapAdventureSource(await previewGap(await loadRc14Archive(entry.id),
+          {systemId:game.system.id, digest})).archive;
+        const bindings = (await archive.json(archive.manifest.standardPlayContract.bindingIndex)).records;
+        const lookup = new Map();
+        for (const row of bindings) {
+          if (row.profileMode !== "Protected" || row.identityConflictQuarantine) continue;
+          lookup.set(await rc14ActorId(entry.packId, row.sourceActorId, digest), row);
+        }
+        assertPrivate();
+        return {archive, lookup};
+      })();
+      profileSources.set(entry.id, task);
+      void task.catch(() => {if (profileSources.get(entry.id) === task) profileSources.delete(entry.id);});
+    }
+    const {archive, lookup} = await task;
+    assertPrivate();
+    const binding = lookup.get(actorId);
+    if (!binding) continue;
+    const [profile, identity] = await Promise.all([archive.json(binding.path), archive.json(archive.manifest.sourceIdentityIndex)]);
+    if (profile.id !== binding.profileId || profile.visibility !== "gm-private") throw Error("The protected profile did not match its source.");
+    const sourcePath = identity.records[binding.sourceActorId];
+    const source = /^actors\/[a-z\d_-]+\.json$/.test(sourcePath ?? "") ? await archive.json(sourcePath) : null;
+    const portrait = source?.id === binding.sourceActorId ? source.portrait : null;
+    const imageType = /^assets\/portraits\/(?:[a-zA-Z\d_-]+\/)*[a-zA-Z\d._-]+\.(webp|png|jpe?g)$/.exec(portrait ?? "")?.[1];
+    const image = imageType && archive.paths.includes(portrait)
+      ? new Blob([await archive.read(portrait, 8 * 1024 * 1024)], {type:"image/" + (imageType === "jpg" ? "jpeg" : imageType)})
+      : null;
+    assertPrivate();
+    return {profile, image};
+  }
+  return null;
 }
 
 export async function prepareRc14ProjectionImages(archive, bindings, selected, digest, canWrite) {
@@ -158,6 +201,7 @@ export async function prepareRc14ProjectionImages(archive, bindings, selected, d
 
 function clear() {
   cache.clear();
+  profileSources.clear();
   for (const dialog of openWindows) {
     dialog.element?.replaceChildren();
     void dialog.close();

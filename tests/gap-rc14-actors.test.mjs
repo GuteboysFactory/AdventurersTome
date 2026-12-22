@@ -29,3 +29,15 @@ test("Protected and ambiguous attack data never become normal mechanical Items",
   assert.throws(() => standardActorData({...base, profileMode:"Protected"}), /Invalid Standard/);
   assert.throws(() => standardActorData({...base, attacks:[{...base.attacks[0], addCharacteristic:true}]}), /damage model/);
 });
+
+test("owner projection uses base mechanics while leaving protected attacks, talents and source text out", () => {
+  const protectedSource = {...base, profileMode:"Protected", visibility:"gm-private",
+    nativeTalents:[{name:"Private talent"}], equipment:[{name:"Private item"}], futurePhase:"Private story"};
+  assert.throws(() => standardActorData(protectedSource), /Invalid Standard/);
+  const actor = standardActorData(protectedSource,{declassifyBase:true});
+  assert.equal(actor.system.role,"minion");
+  assert.equal(actor.system.wounds.threshold,5);
+  assert.deepEqual(actor.ownership,{default:0});
+  assert.deepEqual(actor.items,[]);
+  assert.doesNotMatch(JSON.stringify(actor), /Private|Bite/);
+});
