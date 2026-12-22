@@ -1,0 +1,201 @@
+const ID = "adventurers-tome";
+const SID = "genesys-vtt";
+const roles = new Set(["minion", "rival", "nemesis"]);
+const ranges = new Set(["engaged", "short", "medium", "long", "extreme"]);
+const characteristics = ["brawn", "agility", "intellect", "cunning", "willpower", "presence"];
+const id = value => typeof value === "string" && /^[a-z\d][a-z\d.-]*$/.test(value);
+const number = (input, min, max) => Number.isInteger(input) && input >= min && input <= max;
+const encode = value => new TextEncoder().encode(JSON.stringify(value));
+const defaults = new Set(["icons/svg/mystery-man.svg", "systems/genesys-vtt/assets/items/v1775/actor-human.svg"]);
+const isDefault = image => !image || defaults.has(image);
+const actorKey = (packId, sourceId) => [packId, sourceId, "actor"];
+
+export function rc14ActorId(packId, sourceId, digest) {
+  return digest(encode(actorKey(packId, sourceId))).then(sha => sha.slice(0, 16));
+}
+
+export function standardActorData(profile, {noncombat = false} = {}) {
+  const {name, documentType, genesysRole: role, health, skills, defense, soak, group} = profile;
+  const stats = profile.characteristics;
+  if (profile.visibility !== "player-public" || profile.profileMode !== "Standard" || typeof name !== "string" || !name.trim() ||
+      !["npc", "monster"].includes(documentType) || !roles.has(role) ||
+      !characteristics.every(key => number(stats?.[key], 1, 6)) ||
+      !number(health?.woundThreshold, 1, 100) || !number(health.initialWounds, 0, health.woundThreshold) ||
+      !number(soak, 0, 100) || !number(defense?.melee, 0, 4) || !number(defense?.ranged, 0, 4) ||
+      !number(profile.silhouette, 0, 10) || !number(profile.adversary, 0, 10) || !number(profile.extraActivations, 0, 10) ||
+      !Array.isArray(skills) || skills.some(row => !id(row.id) || !number(row.rank, 0, 5) || typeof row.career !== "boolean")) {
+    throw Error("Invalid Standard NPC projection.");
+  }
+  if (role === "nemesis" && (!number(health.strainThreshold, 1, 100) || !number(health.initialStrain, 0, health.strainThreshold))) {
+    throw Error("Invalid Nemesis strain profile.");
+  }
+  if (role === "minion" && (!number(group?.defaultSize, 1, 50) || !number(group?.individualWoundThreshold, 1, 100) ||
+      !Array.isArray(group.skillIds) || !group.skillIds.every(id))) throw Error("Invalid minion group.");
+  if (!Array.isArray(profile.attacks) || !Array.isArray(profile.equipment) ||
+      profile.nativeTalents?.length || profile.spellRecipes?.length) throw Error("Unsupported Standard NPC Items.");
+  const items = (noncombat ? [] : profile.attacks).map(row => {
+    if (!id(row.id) || typeof row.name !== "string" || !row.name.trim() || row.itemType !== "weapon" ||
+        row.execution !== "genesys-native-attack" || !id(row.skillId) || !ranges.has(row.range) ||
+        !number(row.damage, 0, 100) || !number(row.criticalRating, 1, 10) ||
+        !["natural", "equipment", "special"].includes(row.attackType) ||
+        !["equipped", "stowed", "innate"].includes(row.equipmentState) ||
+        !Array.isArray(row.qualities) || row.qualities.some(q => !id(q.id) || !number(q.rank, 0, 100))) {
+      throw Error("Invalid Standard weapon projection.");
+    }
+    const fixed = row.damageModel === "fixed-total" && row.addCharacteristic === false && row.damageCharacteristic === null;
+    const added = row.damageModel === "characteristic-plus-base" && row.addCharacteristic === true && characteristics.includes(row.damageCharacteristic);
+    if (!fixed && !added) throw Error("Unsupported Standard weapon damage model.");
+    const equipped = row.equipmentState !== "stowed";
+    return {handle: row.id, name: row.name, type: "weapon", flags: {[SID]: {printedEquipment: equipped,
+      ...(row.attackType !== "equipment" && {naturalWeapon: true})}}, system: {
+      skillId: row.skillId, damage: row.damage, damageCharacteristic: fixed ? "none" : row.damageCharacteristic,
+      critical: row.criticalRating, range: row.range, attackMode: row.meleeProfile ? "melee" : "ranged", equipped,
+      qualities: row.qualities.map(({id: qualityId, rank}) => ({id:qualityId, rank}))
+    }};
+  });
+  const armorSoak = profile.equipmentBonuses?.referenceDecomposition?.armorSoak;
+  for (const row of profile.equipment) {
+    if (row.itemType !== "armor" || row.execution !== "reference-only-included-in-totals" || row.bonusesAlreadyIncluded !== true) {
+      throw Error("Unsupported Standard equipment projection.");
+    }
+    if (!number(armorSoak, 0, 100)) continue;
+    items.push({handle: row.id, name: row.name, type: "armor", flags: {[SID]: {printedEquipment: true}},
+      system: {soak: armorSoak, defense: 0, equipped: row.equipmentState === "equipped"}});
+  }
+  return {name, type:documentType, ownership:{default:0}, items, system:{
+    role, characteristics:Object.fromEntries(characteristics.map(key => [key, stats[key]])),
+    skills:skills.map(({id: skill, rank, career}) => ({id:skill, rank, career})),
+    wounds:{value:health.initialWounds, threshold:role === "minion" ? group.defaultSize * group.individualWoundThreshold : health.woundThreshold},
+    strain:{value:health.initialStrain ?? 0, threshold:health.strainThreshold ?? 0},
+    soak, defense:{melee:defense.melee, ranged:defense.ranged}, silhouette:profile.silhouette,
+    adversaryRank:profile.adversary, extraActivations:profile.extraActivations,
+    ...(role === "minion" && {minionGroup:{members:group.defaultSize, memberWoundThreshold:group.individualWoundThreshold,
+      casualties:0, groupSkillIds:group.skillIds}})
+  }};
+}
+
+export async function planRc14Actors(archive, reference, env) {
+  const {manifest, json} = archive, contract = manifest.standardPlayContract;
+  const [bindings, preparations, media, attackBindings] = await Promise.all([
+    json(contract.bindingIndex), json(manifest.rc14ReleaseContract.privateIndexes["profile-preparation"]),
+    json(contract.mediaBindingIndex), json(contract.itemBindingIndex)
+  ]);
+  const preparationById = new Map(preparations.records.map(row => [row.profileId, row]));
+  const mediaById = new Map(media.records.map(row => [row.id, row]));
+  const legacyByHandle = new Map(attackBindings.records.map(row => [row.playItemId, row.sourceItemId]));
+  const actors = [], issues = [];
+  let retired = 0;
+  for (const row of bindings.records) {
+    const preparation = preparationById.get(row.profileId);
+    if (!preparation || preparation.baseBindingId !== row.id || preparation.sourceActorId !== row.sourceActorId ||
+        preparation.baseProfilePath !== row.path) throw Error("A RC14 profile binding is inconsistent.");
+    if (row.identityConflictQuarantine || preparation.disposition === "retired-reference-no-independent-actor") {
+      retired++;
+      continue;
+    }
+    const profile = await json(row.path);
+    if (profile.id !== row.profileId || profile.profileMode !== row.profileMode) throw Error("A RC14 profile did not match its binding.");
+    const actorId = await rc14ActorId(manifest.id, row.sourceActorId, env.digest);
+    const mark = (await env.digest(encode([manifest.id, profile.id, "reference"]))).slice(0, 16);
+    const protectedActor = row.profileMode === "Protected";
+    const saved = env.get("Actor", actorId);
+    const priorKey = saved?.getFlag(ID, "gapDocument")?.key;
+    const correctLegacy = protectedActor
+      ? priorKey === JSON.stringify([manifest.id, actorId, "protected-actor"])
+      : priorKey === JSON.stringify(actorKey(manifest.id, row.sourceActorId));
+    if (saved && saved.getFlag(ID, "gapStandardReference") !== mark && !correctLegacy) {
+      issues.push({name: protectedActor ? "Protected NPC" : profile.name, reason:"The existing Actor uses a different security mode or source. It was preserved."});
+      continue;
+    }
+    const noncombat = preparation.disposition === "noncombat-reference-only";
+    const data = protectedActor ? {name:"Protected NPC",type:"npc",ownership:{default:0},items:[],system:{role:"rival"}} :
+      row.profileId === reference.profile.id ? reference.actor : standardActorData(profile,{noncombat});
+    const items = await Promise.all(data.items.map(async ({handle, ...item}) => ({
+      ...item, _id:(await env.digest(encode([actorId,handle]))).slice(0,16),
+      flags:{...item.flags,[SID]:{printedEquipment:item.system.equipped !== false,...item.flags?.[SID]}},
+      legacySourceId:legacyByHandle.get(handle)
+    })));
+    const publicItems = items.map(({legacySourceId,...item}) => item);
+    const document = {...data, _id:actorId, items:publicItems,
+      flags:{[ID]:{gapStandardReference:mark,...(protectedActor && {gapProtectedNpc:true})}}};
+    env.validateActor(document);
+    const artwork = {};
+    if (!protectedActor) for (const purpose of ["portrait","token"]) {
+      const mediaRow = mediaById.get(profile[purpose + "AssetId"]);
+      if (mediaRow?.purpose !== purpose || mediaRow.grantOnlyWithProjectionOrReveal !== true ||
+          mediaRow.visibility !== "gm-private" || !/^assets\/(?:portraits|tokens)\/(?:[a-zA-Z0-9_-]+\/)*[a-zA-Z0-9._-]+\.(?:png|jpe?g|webp)$/.test(mediaRow.sourcePath)) {
+        throw Error("An approved Standard portrait or token binding is invalid.");
+      }
+      artwork[purpose] = mediaRow;
+    }
+    actors.push({profileId:profile.id, document, artwork, protectedActor, saved, items});
+  }
+  return {actors, issues, retired};
+}
+
+export async function installRc14Actors(plan, env, title) {
+  if (!env.canWriteGapReference()) throw Error("The GM or Vault session changed.");
+  const folder = await env.folder("Actor", title, null);
+  const report = {created:0, reused:0, items:0, protected:0, retired:plan.retired, issues:[...plan.issues]};
+  const check = () => {if (!env.canWriteGapReference()) throw Error("The GM or Vault session changed.");};
+  const pending = [];
+  async function flush() {
+    if (!pending.length) return;
+    check();
+    const batch = pending.splice(0);
+    if (env.createManyActors) {
+      try { await env.createManyActors(batch.map(row => row.document)); }
+      catch { check(); }
+    }
+    for (const row of batch) {
+      try {
+        check();
+        const candidate = env.get("Actor", row.document._id) ?? await env.create("Actor", row.document);
+        if (candidate?.getFlag(ID, "gapStandardReference") !== row.document.flags[ID].gapStandardReference) throw Error("Actor was not saved to its expected identity.");
+        report.items += row.document.items.length;
+        report.created++;
+        if (row.protectedActor) report.protected++;
+      } catch (error) {
+        check();
+        report.issues.push({name:row.document.name, reason:error.message});
+      }
+    }
+  }
+  for (const [index,entry] of plan.actors.entries()) {
+    check();
+    const {document, artwork, saved} = entry;
+    env.progress?.("Installing NPCs " + (index + 1) + " / " + plan.actors.length);
+    try {
+      const config = await env.prepareGapReferenceImages(artwork, {
+        portrait:isDefault(saved?.img), token:isDefault(saved?.prototypeToken?.texture?.src)
+      });
+      check();
+      if (saved) {
+        const changes = {...(config.portrait && {img:config.portrait}),
+          ...(config.token && {"prototypeToken.texture.src":config.token})};
+        if (Object.keys(changes).length) await saved.update(changes);
+        const missing = entry.items.filter(item => !saved.items.some(current => current.id === item._id ||
+          (current.type === item.type && (item.legacySourceId && current.getFlag(ID, "gapAttackId") === item.legacySourceId ||
+            (current.name === item.name && (item.type === "armor" || current.system?.skillId === item.system.skillId))))));
+        if (missing.length) {
+          check();
+          await saved.createEmbeddedDocuments("Item", missing.map(({legacySourceId,...item}) => item), {keepId:true});
+          report.items += missing.length;
+        }
+        report.reused++;
+        if (entry.protectedActor) report.protected++;
+      } else {
+        const fresh = {...document, folder, ...(config.portrait && {img:config.portrait}),
+          ...(config.token && {prototypeToken:{texture:{src:config.token}}})};
+        check();
+        pending.push({document:fresh, protectedActor:entry.protectedActor});
+        if (pending.length >= 8) await flush();
+      }
+    } catch (error) {
+      check();
+      report.issues.push({name:document.name, reason:error.message});
+    }
+  }
+  await flush();
+  return report;
+}

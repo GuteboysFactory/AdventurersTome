@@ -267,15 +267,18 @@ import './migration-portraits.js';
       return this.run(async signal => {
         const {getGapAdventureSource} = await import("./gap-preview.mjs");
         const {installGapReference} = await import("./gap-projection-import.mjs");
+        const {planRc14Actors, installRc14Actors} = await import("./gap-rc14-actors.mjs");
         const {inspectRc14, rememberRc14} = await import("./gap-rc14-workspace.mjs");
         const {saveRc14Archive} = await import("./gap-rc14-archive.mjs");
         const source = getGapAdventureSource(this.gapPreview), env = this.gapInstallEnv(signal);
         if (!source?.archive || !env.canWriteGapReference()) throw Error("Open Private Vault as the active GM before importing RC14.");
         const model = await inspectRc14(source.archive);
+        const plan = await planRc14Actors(source.archive, source.reference, env);
         signal.throwIfAborted();
         const {entry, reused} = await saveRc14Archive(source.archive.file, {packId: this.gapPreview.id,
           title: this.gapPreview.title, version: this.gapPreview.version}, signal, env.progress);
         rememberRc14(entry.id, model);
+        const actorReport = await installRc14Actors(plan, env, this.gapPreview.title);
         let actorIssue = "";
         try {
           await installGapReference(source.reference, this.gapPreview.id, env);
@@ -283,7 +286,7 @@ import './migration-portraits.js';
           actorIssue = error.message;
         }
         this.gapFull = {id: entry.id, reused, chapters: model.chapters.length, encounters: model.encounterCount,
-          areas: model.areaCount, maps: model.mapCount, profiles: model.profileCount, rewards: model.rewardCount, actorIssue};
+          areas: model.areaCount, maps: model.mapCount, profiles: model.profileCount, rewards: model.rewardCount, actorIssue, actorReport};
       });
     }
 
@@ -411,6 +414,8 @@ import './migration-portraits.js';
         get: (type, id) => ({Scene: game.scenes, Actor: game.actors, Item: game.items, JournalEntry: game.journal})[type]?.get(id),
         list: type => ({Scene: game.scenes, Actor: game.actors, Item: game.items, JournalEntry: game.journal})[type]?.contents,
         create: (type, data) => getDocumentClass(type).create(data, {keepId: true, adventurersTomeIdentityChecked: true}),
+        createManyActors: rows => getDocumentClass("Actor").createDocuments(rows, {keepId: true, keepEmbeddedIds: true,
+          adventurersTomeIdentityChecked: true}),
         async folder(type, name, parent) {
           const existing = game.folders.find(row => row.type === type && row.name === name && (row.folder?.id ?? null) === parent);
           if (existing) return existing.id;

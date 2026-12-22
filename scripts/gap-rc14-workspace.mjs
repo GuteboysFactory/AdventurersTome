@@ -1,3 +1,4 @@
+import {rc14ActorId} from "./gap-rc14-actors.mjs";
 import {applyRc14ManualClaim, knownStock} from "./gap-rc14-claims.mjs";
 import {previewGap, getGapAdventureSource} from "./gap-preview.mjs";
 import {rc14ArchiveAccess, rc14Archives, loadRc14Archive} from "./gap-rc14-archive.mjs";
@@ -8,7 +9,7 @@ const esc = value => String(value ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;",
 const cache = new Map(), openWindows = new Set();
 const by = (rows, key) => new Map(rows.map(row => [row[key], row]));
 const content = row => JSON.stringify(row, null, 2);
-const groups = ["Encounters", "Areas", "Profiles", "GM maps", "Rewards", "Reveal", "Chapter plans", "Adventure content", "Magic and summons", "Manual rules", "Private indexes"];
+const groups = ["Encounters", "Areas", "Profiles", "GM maps", "Rewards", "Reveal", "Chapter plans", "Items", "Talents", "Adventure content", "Magic and summons", "Manual rules", "Private indexes"];
 
 function assertPrivate() {
   if (!rc14ArchiveAccess()) throw Error("Unlock Private Vault to open this adventure.");
@@ -76,6 +77,12 @@ export async function inspectRc14(archive) {
   const rows = new Map(groups.map(key => [key, []]));
   function add(group, row) { rows.get(group).push({...row, group}); }
   const names = by(chapters, "id");
+  const assignments = new Map();
+  for (const row of extras.filter(row => row.recordKind === "actor-talent-assignment")) {
+    if (!assignments.has(row.actorId)) assignments.set(row.actorId, []);
+    assignments.get(row.actorId).push(row);
+  }
+  const contentById = by(extras, "id");
   for (const row of encounters) {
     const alias = aliases.get(row.id);
     add("Encounters", {id: row.id, name: row.name, chapter: names.get(row.chapterId)?.title, alias, raw: row,
@@ -87,14 +94,18 @@ export async function inspectRc14(archive) {
     const profile = knownProfiles.get(row.profileId), preparation = profilePreparation.get(row.profileId);
     if (!profile || !preparation || !found.has(row.path)) throw Error("An RC14 profile binding has no preparation.");
     add("Profiles", {id: row.profileId, name: profile.name ?? profile.title ?? "Private NPC",
-      chapter: row.profileMode, raw: profile, extra: preparation});
+      chapter: row.profileMode, raw: profile, extra: preparation, sourceActorId: row.sourceActorId,
+      talents: (assignments.get(row.sourceActorId) ?? []).map(assignment => ({id:assignment.talentId,
+        name:contentById.get(assignment.talentId)?.name ?? contentById.get(assignment.talentId)?.title ?? assignment.talentId,
+        rank:assignment.rank}))});
   }
   for (const row of maps.records) add("GM maps", {id: row.id, name: row.title, raw: row, media: assetById.get(row.assetId)});
   for (const row of rewards) add("Rewards", {id: row.id, name: row.originalClaimPlan?.title ?? areaById.get(row.sourceAreaId)?.name
     ?? "Reward reference", raw: row, areaId: row.sourceAreaId});
   for (const row of reveals.records) add("Reveal", {id: row.id, name: row.playerPayload?.name ?? row.playerPayload?.title ?? "Reveal candidate", raw: row});
   for (const row of pick("chapter-preparation")) add("Chapter plans", {id: row.id, name: names.get(row.chapterId)?.title ?? row.chapterId, raw: row});
-  for (const row of extras) add("Adventure content", {id: row.id, name: row.name ?? row.title ?? row.playerTitle ?? row.recordKind ?? row.id,
+  for (const row of extras) add(row.entryPath.startsWith("items/") ? "Items" : row.entryPath.startsWith("talents/") ? "Talents" : "Adventure content",
+    {id: row.id, name: row.name ?? row.title ?? row.playerTitle ?? row.recordKind ?? row.id,
     chapter: names.get(row.chapterId)?.title ?? row.entryPath.split("/")[0], raw: row});
   for (const path of paths.filter(path => /^(?:journals|docs)\/.*\.md$/.test(path))) {
     add("Adventure content", {id: path, name: path.split("/").at(-1), chapter: path.split("/")[0], path});
@@ -312,6 +323,20 @@ export async function openRc14Workspace(id) {
           if (selected === row) await renderDetail(row);
         }));
         if (ledger) append("pre", content(ledger));
+      }
+      if (row.group === "Profiles" && row.sourceActorId) {
+        const actorId = await rc14ActorId(model.archive.manifest.id, row.sourceActorId, AdventurersTomeMigrationCore.digest);
+        assertPrivate();
+        if (selected !== row || controller.signal.aborted) return;
+        if (game.actors.get(actorId)) detail.append(button("Open Genesys sheet", () => game.actors.get(actorId)?.sheet.render(true)));
+        if (row.talents.length) {
+          append("h4", "Private talents and abilities");
+          for (const talent of row.talents) detail.append(link("Talents", talent.id, talent.name + " · Rank " + talent.rank));
+        }
+      }
+      if (row.group === "Encounters") for (const participant of row.raw.participants ?? []) {
+        const actor = model.rows.get("Profiles").find(profile => profile.sourceActorId === participant.actorId);
+        if (actor) detail.append(link("Profiles", actor.id, (participant.quantity ?? 1) + " × " + actor.name));
       }
       if (row.group === "Areas") for (const encounter of row.raw.encounterIds ?? []) {
         detail.append(link("Encounters", typeof encounter === "string" ? encounter : encounter.id, "Open encounter"));

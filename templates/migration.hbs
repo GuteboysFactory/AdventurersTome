@@ -23,18 +23,20 @@
       <h3>{{gapPreview.title}} · {{gapPreview.version}}</h3>
       {{#if gapPreview.projected}}
       {{#if gapPreview.fullArchiveReady}}
-      <p>Install RC14 in Private Vault. The package keeps conditional profiles and rewards as GM preparations. Only the approved Gute profile creates an Actor.</p>
+      <p>Install the full RC14 adventure and its Standard NPCs, including projected weapons and artwork. Protected mechanics, private items and reward instructions stay in the GM workspace.</p>
       <button type="button" class="at-migration-primary" data-action="importRc14Archive" {{#if busy}}disabled{{/if}}>Import Adventure</button>
       {{#if busy}}<p data-gap-progress role="status">Checking RC14 and saving the private adventure…</p>{{/if}}
       {{#if gapFull}}<p role="status">{{#if gapFull.reused}}Adventure already installed{{else}}Adventure installed{{/if}} · {{gapFull.chapters}} chapters · {{gapFull.encounters}} encounter plans · {{gapFull.areas}} areas · {{gapFull.maps}} GM maps · {{gapFull.profiles}} profiles · {{gapFull.rewards}} reward plans.</p>
+      <p>{{gapFull.actorReport.created}} Actors created · {{gapFull.actorReport.reused}} preserved · {{gapFull.actorReport.items}} Items added · {{gapFull.actorReport.protected}} protected Actors · {{gapFull.actorReport.retired}} retired or held references.</p>
       {{#if gapFull.actorIssue}}<p class="at-migration-notice">{{gapFull.actorIssue}}</p>{{/if}}
+      {{#if gapFull.actorReport.issues.length}}<details><summary>{{gapFull.actorReport.issues.length}} Actor import issues</summary>{{#each gapFull.actorReport.issues}}<p>{{name}} · {{reason}}</p>{{/each}}</details>{{/if}}
       <button type="button" data-action="openRc14Archive">Open RC14 in Tome</button>{{/if}}
       {{else}}
       <p class="at-migration-notice" role="status">Full installation is blocked for {{gapPreview.projectionContract}}. This package needs its Standard and Protected import rules.</p>
-      {{/if}}
       {{#if gapPreview.referenceReady}}
       <p>{{gapPreview.profileCount}} profile bindings · {{gapPreview.encounterCount}} encounter plans. The reference test imports only Gute into a fresh test world.</p>
       <button type="button" class="at-migration-primary" data-action="importGapReference" {{#if busy}}disabled{{/if}}>Import Gute test profile</button>
+      {{/if}}
       {{/if}}
       {{else}}
       <p>{{gapPreview.encounters.length}} encounters · {{gapPreview.maps.length}} map records. Choose which maps to install from Map Studio after importing.</p>
