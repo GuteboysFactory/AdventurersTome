@@ -1,6 +1,8 @@
 const ID = "adventurers-tome";
 const SID = "genesys-vtt";
 const roles = new Set(["minion", "rival", "nemesis"]);
+const roleFolders = {minion:"Minions", rival:"Rivals", nemesis:"Nemeses"};
+const knownFolders = new Set(["NPC", ...Object.values(roleFolders), ...Object.values(roleFolders).map(role => "Monsters/" + role)]);
 const ranges = new Set(["engaged", "short", "medium", "long", "extreme"]);
 const characteristics = ["brawn", "agility", "intellect", "cunning", "willpower", "presence"];
 const id = value => typeof value === "string" && /^[a-z\d][a-z\d.-]*$/.test(value);
@@ -76,9 +78,9 @@ export function standardActorData(profile, {noncombat = false} = {}) {
 
 export async function planRc14Actors(archive, reference, env) {
   const {manifest, json} = archive, contract = manifest.standardPlayContract;
-  const [bindings, preparations, media, attackBindings] = await Promise.all([
+  const [bindings, preparations, media, attackBindings, sourceIdentity] = await Promise.all([
     json(contract.bindingIndex), json(manifest.rc14ReleaseContract.privateIndexes["profile-preparation"]),
-    json(contract.mediaBindingIndex), json(contract.itemBindingIndex)
+    json(contract.mediaBindingIndex), json(contract.itemBindingIndex), json(manifest.sourceIdentityIndex)
   ]);
   const preparationById = new Map(preparations.records.map(row => [row.profileId, row]));
   const mediaById = new Map(media.records.map(row => [row.id, row]));
@@ -128,16 +130,36 @@ export async function planRc14Actors(archive, reference, env) {
       }
       artwork[purpose] = mediaRow;
     }
-    actors.push({profileId:profile.id, document, artwork, protectedActor, saved, items});
+    let folderPath = "NPC";
+    if (!protectedActor) {
+      const sourcePath = sourceIdentity.records[row.sourceActorId];
+      const source = /^actors\/[a-z\d_-]+\.json$/.test(sourcePath ?? "") ? await json(sourcePath) : null;
+      const prefix = manifest.title + "/";
+      const declared = source?.id === row.sourceActorId && source.folderPath?.startsWith(prefix)
+        ? source.folderPath.slice(prefix.length) : "";
+      const role = roleFolders[data.system.role];
+      folderPath = knownFolders.has(declared) ? declared : data.type === "monster" ? "Monsters/" + role : role;
+    }
+    actors.push({profileId:profile.id, document, artwork, protectedActor, saved, items, folderPath});
   }
   return {actors, issues, retired};
 }
 
 export async function installRc14Actors(plan, env, title) {
   if (!env.canWriteGapReference()) throw Error("The GM or Vault session changed.");
-  const folder = await env.folder("Actor", title, null);
-  const report = {created:0, reused:0, items:0, protected:0, retired:plan.retired, issues:[...plan.issues]};
   const check = () => {if (!env.canWriteGapReference()) throw Error("The GM or Vault session changed.");};
+  const root = await env.folder("Actor", title, null);
+  const folders = new Map([["", root]]);
+  for (const path of new Set(plan.actors.map(actor => actor.folderPath))) {
+    let parent = root, key = "";
+    for (const name of path.split("/")) {
+      key = key ? key + "/" + name : name;
+      check();
+      if (!folders.has(key)) folders.set(key, await env.folder("Actor", name, parent));
+      parent = folders.get(key);
+    }
+  }
+  const report = {created:0, reused:0, moved:0, items:0, protected:0, retired:plan.retired, issues:[...plan.issues]};
   const pending = [];
   async function flush() {
     if (!pending.length) return;
@@ -164,6 +186,7 @@ export async function installRc14Actors(plan, env, title) {
   for (const [index,entry] of plan.actors.entries()) {
     check();
     const {document, artwork, saved} = entry;
+    const folder = folders.get(entry.folderPath);
     env.progress?.("Installing NPCs " + (index + 1) + " / " + plan.actors.length);
     try {
       const config = await env.prepareGapReferenceImages(artwork, {
@@ -171,9 +194,12 @@ export async function installRc14Actors(plan, env, title) {
       });
       check();
       if (saved) {
+        const move = !saved.folder || saved.folder.id === root;
         const changes = {...(config.portrait && {img:config.portrait}),
-          ...(config.token && {"prototypeToken.texture.src":config.token})};
+          ...(config.token && {"prototypeToken.texture.src":config.token}),
+          ...(move && {folder})};
         if (Object.keys(changes).length) await saved.update(changes);
+        if (move) report.moved++;
         const missing = entry.items.filter(item => !saved.items.some(current => current.id === item._id ||
           (current.type === item.type && (item.legacySourceId && current.getFlag(ID, "gapAttackId") === item.legacySourceId ||
             (current.name === item.name && (item.type === "armor" || current.system?.skillId === item.system.skillId))))));

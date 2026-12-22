@@ -27,7 +27,7 @@
       <button type="button" class="at-migration-primary" data-action="importRc14Archive" {{#if busy}}disabled{{/if}}>Import Adventure</button>
       {{#if busy}}<p data-gap-progress role="status">Checking RC14 and saving the private adventure…</p>{{/if}}
       {{#if gapFull}}<p role="status">{{#if gapFull.reused}}Adventure already installed{{else}}Adventure installed{{/if}} · {{gapFull.chapters}} chapters · {{gapFull.encounters}} encounter plans · {{gapFull.areas}} areas · {{gapFull.maps}} GM maps · {{gapFull.profiles}} profiles · {{gapFull.rewards}} reward plans.</p>
-      <p>{{gapFull.actorReport.created}} Actors created · {{gapFull.actorReport.reused}} preserved · {{gapFull.actorReport.items}} Items added · {{gapFull.actorReport.protected}} protected Actors · {{gapFull.actorReport.retired}} retired or held references.</p>
+      <p>{{gapFull.actorReport.created}} Actors created · {{gapFull.actorReport.reused}} preserved · {{gapFull.actorReport.items}} Items added · {{gapFull.actorReport.protected}} protected Actors · {{gapFull.actorReport.retired}} retired or held references{{#if gapFull.actorReport.moved}} · {{gapFull.actorReport.moved}} moved to adventure folders{{/if}}.</p>
       {{#if gapFull.actorIssue}}<p class="at-migration-notice">{{gapFull.actorIssue}}</p>{{/if}}
       {{#if gapFull.actorReport.issues.length}}<details><summary>{{gapFull.actorReport.issues.length}} Actor import issues</summary>{{#each gapFull.actorReport.issues}}<p>{{name}} · {{reason}}</p>{{/each}}</details>{{/if}}
       <button type="button" data-action="openRc14Archive">Open RC14 in Tome</button>{{/if}}
