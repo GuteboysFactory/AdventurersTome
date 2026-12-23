@@ -1,5 +1,4 @@
 import {rc14ActorId} from "./gap-rc14-actors.mjs";
-import {rc14ApprovedPhase,rc14PhaseAttack} from "./gap-rc14-attacks.mjs";
 import {applyRc14ManualClaim, knownStock} from "./gap-rc14-claims.mjs";
 import {previewGap, getGapAdventureSource} from "./gap-preview.mjs";
 import {rc14ArchiveAccess, rc14Archives, loadRc14Archive} from "./gap-rc14-archive.mjs";
@@ -406,40 +405,6 @@ export async function openRc14Workspace(id) {
           if (current) {
             append("p","Selected GM reference. The existing Actor and its equipment are preserved.");
             append("pre",content(current.stageSource));
-          }
-        }
-        if (actor && row.id === rc14ApprovedPhase) {
-          const phase = await rc14PhaseAttack(model.archive,actor,{digest:AdventurersTomeMigrationCore.digest});
-          assertPrivate();
-          if (selected !== row || controller.signal.aborted) return;
-          if (phase) {
-            const {item:phaseAttack,legacySourceId} = phase;
-            const findPhaseItem = () => actor.items.get(phaseAttack._id) ?? (legacySourceId &&
-              actor.items.find(item => item.getFlag(ID,"gapAttackId") === legacySourceId));
-            const existing = findPhaseItem();
-            const active = existing?.system.equipped === true;
-            if (!active) append("p","Activate this only after the form has been revealed in play. Foundry can send ordinary Claws mechanics to player clients.");
-            detail.append(button(active ? "Return to base combat phase" : "Activate revealed Claws phase", async () => {
-              assertPrivate();
-              if (game.users.activeGM?.id !== game.user.id || game.actors.get(actorId) !== actor ||
-                  actor.getFlag(ID,"gapProtectedNpc") || controller.signal.aborted) throw Error("The GM or Actor changed.");
-              const current = findPhaseItem();
-              if (Boolean(current?.system.equipped) !== active) throw Error("The phase changed. Open the profile again.");
-              if (current) {
-                if (current.type !== "weapon" || current.system.skillId !== phaseAttack.system.skillId ||
-                    current.system.damage !== phaseAttack.system.damage || current.system.damageCharacteristic !== "none" ||
-                    current.system.critical !== phaseAttack.system.critical || current.system.range !== phaseAttack.system.range ||
-                    JSON.stringify(current.system.qualities.map(({id,rank})=>({id,rank}))) !== JSON.stringify(phaseAttack.system.qualities)) {
-                  throw Error("An existing phase weapon has edited mechanics. Review that Item before changing phase.");
-                }
-                const updated = await current.update({"system.equipped":!active,"flags.genesys-vtt.printedEquipment":!active},
-                  {genesysEquipment:true});
-                if (!updated || current.system.equipped === active) throw Error("Genesys could not switch the phase weapon.");
-              } else {
-                await actor.createEmbeddedDocuments("Item",[phaseAttack],{keepId:true});
-              }
-              if (selected === row && !controller.signal.aborted) await renderDetail(row);
-            }));
           }
         }
         if (row.talents.length) {

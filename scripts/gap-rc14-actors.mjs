@@ -13,6 +13,10 @@ const encode = value => new TextEncoder().encode(JSON.stringify(value));
 const defaults = new Set(["icons/svg/mystery-man.svg", "systems/genesys-vtt/assets/items/v1775/actor-human.svg"]);
 const isDefault = image => !image || defaults.has(image);
 const actorKey = (packId, sourceId) => [packId, sourceId, "actor"];
+const formerPhaseClaws = "rotl.play.12d9717d90c34a6e92494effc93ba376";
+const neutralAttackNames = new Map([
+  ["Skinsaw Claws","Claws"],["Skinsaw Blade","Blade"],["Revenant Grasp","Grasp"],["Demonic Claw","Claw"]
+]);
 export const rc14OwnerNpcPolicy = "per-genesys-standard-default-v1";
 
 export function rc14ActorId(packId, sourceId, digest) {
@@ -40,7 +44,7 @@ export function standardActorData(profile, {noncombat = false, declassifyBase = 
       !Array.isArray(group.skillIds) || !group.skillIds.every(id))) throw Error("Invalid minion group.");
   if (!Array.isArray(profile.attacks) || !Array.isArray(profile.equipment) ||
       !declassifyBase && (profile.nativeTalents?.length || profile.spellRecipes?.length)) throw Error("Unsupported Standard NPC Items.");
-  const items = (noncombat || declassifyBase ? [] : profile.attacks).map(row => {
+  const items = (noncombat ? [] : profile.attacks).map(row => {
     if (!id(row.id) || typeof row.name !== "string" || !row.name.trim() || row.itemType !== "weapon" ||
         row.execution !== "genesys-native-attack" || !id(row.skillId) || !ranges.has(row.range) ||
         !number(row.damage, 0, 100) || !number(row.criticalRating, 1, 10) ||
@@ -53,7 +57,8 @@ export function standardActorData(profile, {noncombat = false, declassifyBase = 
     const added = row.damageModel === "characteristic-plus-base" && row.addCharacteristic === true && characteristics.includes(row.damageCharacteristic);
     if (!fixed && !added) throw Error("Unsupported Standard weapon damage model.");
     const equipped = row.equipmentState !== "stowed";
-    return {handle: row.id, name: row.name, type: "weapon", flags: {[SID]: {printedEquipment: equipped,
+    const name = declassifyBase ? neutralAttackNames.get(row.name) ?? row.name : row.name;
+    return {handle: row.id, name, ...(name !== row.name && {sourceName:row.name}), type: "weapon", flags: {[SID]: {printedEquipment: equipped,
       ...(row.attackType !== "equipment" && {naturalWeapon: true})}}, system: {
       skillId: row.skillId, damage: row.damage, damageCharacteristic: fixed ? "none" : row.damageCharacteristic,
       critical: row.criticalRating, range: row.range, attackMode: row.meleeProfile ? "melee" : "ranged", equipped,
@@ -143,12 +148,13 @@ export async function planRc14Actors(archive, reference, env, protectedProfiles 
     }
     const evaluated = reconcileRc14ProfileAttacks(row.sourceActorId,profile,data,saved,
       {privateSource:sourceProtected,protectedActor,noncombat},attackIndex);
-    const items = await Promise.all(data.items.map(async ({handle,rangePolicy,...item}) => ({
+    const items = await Promise.all(data.items.map(async ({handle,rangePolicy,sourceName,...item}) => ({
       ...item, _id:(await env.digest(encode([actorId,handle]))).slice(0,16),
-      flags:{...item.flags,[SID]:{printedEquipment:item.system.equipped !== false,...item.flags?.[SID]}},
-      legacySourceId:legacyByHandle.get(handle),handle,rangePolicy
+      flags:{...item.flags,[SID]:{printedEquipment:item.system.equipped !== false,...item.flags?.[SID]},
+        ...(handle === formerPhaseClaws && {[ID]:{gapRc14StandardReady:true}})},
+      legacySourceId:legacyByHandle.get(handle),handle,rangePolicy,sourceName
     })));
-    const publicItems = items.map(({legacySourceId,handle,rangePolicy,...item}) => item);
+    const publicItems = items.map(({legacySourceId,handle,rangePolicy,sourceName,...item}) => item);
     const byHandle = new Map(items.map(item=>[item.handle,item._id]));
     for (const {handle,...row} of evaluated) dispositions.push({...row,actorId,
       ...(handle && {plannedItemId:byHandle.get(handle)})});
@@ -211,7 +217,8 @@ export async function installRc14Actors(plan, env, title) {
   const pending = [], resolvedItems = new Map(), createdItems = new Set();
   const localItem = (actor,item) => actor.items.get(item._id) ?? actor.items.find(current =>
     current.type === item.type && (item.legacySourceId && current.getFlag(ID,"gapAttackId") === item.legacySourceId ||
-      current.name === item.name && (item.type === "armor" || current.system?.skillId === item.system.skillId)));
+      (current.name === item.name || current.name === item.sourceName) &&
+      (item.type === "armor" || current.system?.skillId === item.system.skillId)));
   async function flush() {
     if (!pending.length) return;
     check();
@@ -297,11 +304,26 @@ export async function installRc14Actors(plan, env, title) {
             check();
             await current.update({"system.engagedProfile":"heavy"});
           }
+          if (item.sourceName) {
+            const changes = {};
+            if (current.name === item.sourceName) changes.name = item.name;
+            // Only the old phase Item was stowed by Tome's QA.32 phase switch.
+            if (item.handle === formerPhaseClaws &&
+                current.id === item._id && !current.getFlag(ID,"gapRc14StandardReady")) {
+              changes["flags."+ID+".gapRc14StandardReady"] = true;
+              changes["system.equipped"] = true;
+              changes["flags."+SID+".printedEquipment"] = true;
+            }
+            if (Object.keys(changes).length) {
+              check();
+              if (!await current.update(changes,{genesysEquipment:true})) throw Error("The Standard weapon could not be updated.");
+            }
+          }
           resolvedItems.set(item._id,current.id);
         }
         if (missing.length) {
           check();
-          const created = await saved.createEmbeddedDocuments("Item", missing.map(({legacySourceId,handle,rangePolicy,...item}) => item), {keepId:true});
+          const created = await saved.createEmbeddedDocuments("Item", missing.map(({legacySourceId,handle,rangePolicy,sourceName,...item}) => item), {keepId:true});
           for (const item of created) {resolvedItems.set(item.id,item.id); createdItems.add(item.id);}
           report.items += missing.length;
         }

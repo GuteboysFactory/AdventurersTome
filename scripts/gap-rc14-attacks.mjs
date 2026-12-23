@@ -1,16 +1,13 @@
-const ID = "adventurers-tome";
 const SYSTEM = "genesys-vtt";
 const numericStatus = "offline-native-damage-pass-conditional";
 const naturalEvidence = new Set(["direct","direct-campaign-stat-or-tactics","campaign-linked-bestiary-action-inventory"]);
 const canonical = name => String(name ?? "").normalize("NFKC").toLowerCase().replace(/[^a-z0-9]/g,"");
-const encode = value => new TextEncoder().encode(JSON.stringify(value));
 const skills = new Set(["brawl","melee","melee-light","melee-heavy","ranged","ranged-light","ranged-heavy","gunnery"]);
 const ranges = new Set(["engaged","short","medium","long","extreme"]);
 const engaged = new Set(["auto","none","one-handed","two-handed","heavy"]);
 const characteristics = new Set(["none","brawn","agility","intellect","cunning","willpower","presence"]);
 const rangePolicy = Object.freeze({actor:"rotl.actor.adult-blue-dragon",action:"rotl.review.action.1b1da36bda606864cba6e568da23c72c"});
-export const attackPolicy = "per-genesys-rc14-attack-reconciliation-v1";
-export const rc14ApprovedPhase = "rotl.play.6307a580eb3049d79d3ef963688283ab";
+export const attackPolicy = "per-genesys-rc14-standard-attacks-v2";
 
 export async function readRc14AttackActions(archive) {
   const index = await archive.json(archive.manifest.rc14ReleaseContract.privateIndexes["source-actions"]);
@@ -60,8 +57,15 @@ export function reconcileRc14ProfileAttacks(source, profile, data, saved, {priva
       outcome("native-unarmed","Provided by Genesys without an embedded Item.");
       continue;
     }
-    if (protectedActor || privateSource) {
-      outcome("manual","Private or phase-bound source attack. No approved phase or loadout binding for this row.");
+    if (protectedActor) {
+      outcome("manual","GM selected a technically private profile.");
+      continue;
+    }
+    if (privateSource) {
+      const base = data.items.filter(item => item.type === "weapon" &&
+        canonical(item.sourceName ?? item.name) === canonical(row.name));
+      if (base.length === 1) outcome("reused","Established attack on the imported base profile.",{handle:base[0].handle});
+      else outcome("manual","The conditional variant is not bound to the current loadout.");
       continue;
     }
     if (noncombat) {
@@ -100,20 +104,4 @@ export function reconcileRc14ProfileAttacks(source, profile, data, saved, {priva
     breath[0].rangePolicy = true;
   }
   return dispositions;
-}
-
-export async function rc14PhaseAttack(archive,actor,env) {
-  const bindings = (await archive.json(archive.manifest.standardPlayContract.bindingIndex)).records;
-  const source = bindings.find(row => row.profileId === rc14ApprovedPhase);
-  if (!source || actor.id !== (await env.digest(encode([archive.manifest.id,source.sourceActorId,"actor"]))).slice(0,16) ||
-      !actor.getFlag(ID,"gapStandardReference") || actor.getFlag(ID,"gapProtectedNpc")) return null;
-  const profile = await archive.json(source.path);
-  const attack = profile.attacks.find(row => row.id === "rotl.play.12d9717d90c34a6e92494effc93ba376");
-  if (!attack || attack.execution !== "genesys-native-attack" || attack.damageModel !== "fixed-total") return null;
-  const system = nativeSystem({skillId:attack.skillId,attackMode:"melee",engagedProfile:"auto",damageCharacteristic:"none",
-    damage:attack.damage,critical:attack.criticalRating,range:attack.range,qualities:attack.qualities});
-  const attackBindings = (await archive.json(archive.manifest.standardPlayContract.itemBindingIndex)).records;
-  const legacySourceId = attackBindings.find(row=>row.playItemId===attack.id)?.sourceItemId;
-  return {legacySourceId,item:{_id:(await env.digest(encode([actor.id,attack.id]))).slice(0,16),
-    name:"Claws",type:"weapon",system:{...system,equipped:true},flags:{[SYSTEM]:{naturalWeapon:true,printedEquipment:true}}}};
 }
