@@ -1,3 +1,5 @@
+import {attackPolicy,readRc14AttackActions,reconcileRc14ProfileAttacks} from "./gap-rc14-attacks.mjs";
+
 const ID = "adventurers-tome";
 const SID = "genesys-vtt";
 const roles = new Set(["minion", "rival", "nemesis"]);
@@ -81,17 +83,17 @@ export function standardActorData(profile, {noncombat = false, declassifyBase = 
 
 export async function planRc14Actors(archive, reference, env, protectedProfiles = new Set()) {
   const {manifest, json} = archive, contract = manifest.standardPlayContract;
-  const [bindings, preparations, media, attackBindings, sourceIdentity, starting, inventory] = await Promise.all([
+  const [bindings, preparations, media, attackBindings, sourceIdentity, starting, inventory, attackIndex] = await Promise.all([
     json(contract.bindingIndex), json(manifest.rc14ReleaseContract.privateIndexes["profile-preparation"]),
     json(contract.mediaBindingIndex), json(contract.itemBindingIndex), json(manifest.sourceIdentityIndex),
-    json(manifest.rc14ReleaseContract.privateIndexes["starting-components"]), json(manifest.assetInventory)
+    json(manifest.rc14ReleaseContract.privateIndexes["starting-components"]), json(manifest.assetInventory),readRc14AttackActions(archive)
   ]);
   const preparationById = new Map(preparations.records.map(row => [row.profileId, row]));
   const mediaById = new Map(media.records.map(row => [row.id, row]));
   const legacyByHandle = new Map(attackBindings.records.map(row => [row.playItemId, row.sourceItemId]));
   const startingById = new Map(starting.records.map(row => [row.profileId, row]));
   const assets = new Map(inventory.assetFiles.map(row => [row.path, row]));
-  const actors = [], issues = [];
+  const actors = [], issues = [], dispositions = [];
   let retired = 0;
   for (const row of bindings.records) {
     const preparation = preparationById.get(row.profileId);
@@ -139,12 +141,17 @@ export async function planRc14Actors(archive, reference, env, protectedProfiles 
         }
       }
     }
-    const items = await Promise.all(data.items.map(async ({handle, ...item}) => ({
+    const evaluated = reconcileRc14ProfileAttacks(row.sourceActorId,profile,data,saved,
+      {privateSource:sourceProtected,protectedActor,noncombat},attackIndex);
+    const items = await Promise.all(data.items.map(async ({handle,rangePolicy,...item}) => ({
       ...item, _id:(await env.digest(encode([actorId,handle]))).slice(0,16),
       flags:{...item.flags,[SID]:{printedEquipment:item.system.equipped !== false,...item.flags?.[SID]}},
-      legacySourceId:legacyByHandle.get(handle)
+      legacySourceId:legacyByHandle.get(handle),handle,rangePolicy
     })));
-    const publicItems = items.map(({legacySourceId,...item}) => item);
+    const publicItems = items.map(({legacySourceId,handle,rangePolicy,...item}) => item);
+    const byHandle = new Map(items.map(item=>[item.handle,item._id]));
+    for (const {handle,...row} of evaluated) dispositions.push({...row,actorId,
+      ...(handle && {plannedItemId:byHandle.get(handle)})});
     const document = {...data, _id:actorId, items:publicItems,
       flags:{[ID]:{gapStandardReference:mark,gapRc14NpcPolicy:rc14OwnerNpcPolicy,
         ...(protectedActor && {gapProtectedNpc:true,gapRc14ProtectionSelected:true})}}};
@@ -179,7 +186,11 @@ export async function planRc14Actors(archive, reference, env, protectedProfiles 
     actors.push({profileId:profile.id, sourceActorId:row.sourceActorId, profilePath:row.path, document, artwork, protectedActor, saved, items, folderPath, gmName,
       wasPlaceholder, approvedStart, replacedUnarmed});
   }
-  return {actors, issues, retired};
+  const counted = new Set(dispositions.map(row=>row.sourceActionId));
+  for (const row of attackIndex.rows) if (!counted.has(row.id)) dispositions.push({sourceActionId:row.id,
+    profileId:row.profileId,sourceActorId:row.sourceActorId,name:row.name,status:"held",
+    reason:"The bound profile is retired, quarantined or conflicts with an existing Actor identity."});
+  return {actors, issues, retired, dispositions};
 }
 
 export async function installRc14Actors(plan, env, title) {
@@ -197,7 +208,10 @@ export async function installRc14Actors(plan, env, title) {
     }
   }
   const report = {created:0, reused:0, upgraded:0, moved:0, items:0, protected:0, retired:plan.retired, issues:[...plan.issues]};
-  const pending = [];
+  const pending = [], resolvedItems = new Map(), createdItems = new Set();
+  const localItem = (actor,item) => actor.items.get(item._id) ?? actor.items.find(current =>
+    current.type === item.type && (item.legacySourceId && current.getFlag(ID,"gapAttackId") === item.legacySourceId ||
+      current.name === item.name && (item.type === "armor" || current.system?.skillId === item.system.skillId)));
   async function flush() {
     if (!pending.length) return;
     check();
@@ -212,6 +226,9 @@ export async function installRc14Actors(plan, env, title) {
         const candidate = env.get("Actor", row.document._id) ?? await env.create("Actor", row.document);
         if (candidate?.getFlag(ID, "gapStandardReference") !== row.document.flags[ID].gapStandardReference) throw Error("Actor was not saved to its expected identity.");
         report.items += row.document.items.length;
+        for (const item of row.document.items) if (candidate.items.get(item._id)) {
+          resolvedItems.set(item._id,item._id); createdItems.add(item._id);
+        }
         report.created++;
         if (row.protectedActor) report.protected++;
       } catch (error) {
@@ -272,12 +289,20 @@ export async function installRc14Actors(plan, env, title) {
           if (saved.getFlag(ID,"gapProtectedNpc") === true) throw Error("The existing Actor could not be upgraded.");
           report.upgraded++;
         }
-        const missing = entry.items.filter(item => !saved.items.some(current => current.id === item._id ||
-          (current.type === item.type && (item.legacySourceId && current.getFlag(ID, "gapAttackId") === item.legacySourceId ||
-            (current.name === item.name && (item.type === "armor" || current.system?.skillId === item.system.skillId))))));
+        const missing = [];
+        for (const item of entry.items) {
+          const current = localItem(saved,item);
+          if (!current) {missing.push(item); continue;}
+          if (item.rangePolicy && current.system.engagedProfile !== "heavy") {
+            check();
+            await current.update({"system.engagedProfile":"heavy"});
+          }
+          resolvedItems.set(item._id,current.id);
+        }
         if (missing.length) {
           check();
-          await saved.createEmbeddedDocuments("Item", missing.map(({legacySourceId,...item}) => item), {keepId:true});
+          const created = await saved.createEmbeddedDocuments("Item", missing.map(({legacySourceId,handle,rangePolicy,...item}) => item), {keepId:true});
+          for (const item of created) {resolvedItems.set(item.id,item.id); createdItems.add(item.id);}
           report.items += missing.length;
         }
         const old = entry.replacedUnarmed;
@@ -305,5 +330,11 @@ export async function installRc14Actors(plan, env, title) {
     }
   }
   await flush();
+  report.attackInventory = {policy:attackPolicy,records:plan.dispositions.map(({plannedItemId,...row})=>{
+    if (!plannedItemId) return row;
+    const itemId = resolvedItems.get(plannedItemId);
+    if (!itemId) return {...row,status:"held",reason:"The planned Item identity could not be verified after writing."};
+    return {...row,itemId,status:createdItems.has(itemId) ? "created" : "reused"};
+  })};
   return report;
 }

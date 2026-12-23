@@ -1,4 +1,5 @@
 import {rc14ActorId} from "./gap-rc14-actors.mjs";
+import {rc14ApprovedPhase,rc14PhaseAttack} from "./gap-rc14-attacks.mjs";
 import {applyRc14ManualClaim, knownStock} from "./gap-rc14-claims.mjs";
 import {previewGap, getGapAdventureSource} from "./gap-preview.mjs";
 import {rc14ArchiveAccess, rc14Archives, loadRc14Archive} from "./gap-rc14-archive.mjs";
@@ -60,6 +61,12 @@ export async function inspectRc14(archive) {
   const encounterById = by(encounters, "id"), preparations = by(pick("encounter-preparation"), "sourceEncounterId");
   const aliases = by(pick("encounter-aliases"), "aliasEncounterId"), canonical = by(pick("canonical-encounters"), "canonicalEncounterId");
   const profilePreparation = by(pick("profile-preparation"), "profileId");
+  const profileActions = new Map();
+  for (const action of pick("source-actions")) {
+    const list = profileActions.get(action.profileId) ?? [];
+    list.push(action);
+    profileActions.set(action.profileId,list);
+  }
   const areaPreparation = by(pick("area-preparation"), "sourceAreaId");
   const rewards = pick("reward-claim-ledger");
   if (new Set(rewards.map(row => row.stableClaimKey)).size !== rewards.length ||
@@ -94,8 +101,16 @@ export async function inspectRc14(archive) {
   for (const row of profiles.records) {
     const profile = knownProfiles.get(row.profileId), preparation = profilePreparation.get(row.profileId);
     if (!profile || !preparation || !found.has(row.path)) throw Error("An RC14 profile binding has no preparation.");
+    const stages = (row.stageProfileIds ?? []).map(id => {
+      const stage = knownProfiles.get(id);
+      if (stage?.recordKind !== "private-staged-play-profile" || stage.visibility !== "gm-private" ||
+          stage.actorId !== row.sourceActorId || stage.baseProfileId !== row.profileId || stage.automatic !== false ||
+          stage.retainWorldState !== true) throw Error("An RC14 stage is missing or bound to another profile.");
+      return stage;
+    });
     add("Profiles", {id: row.profileId, name: profile.name ?? profile.title ?? "Private NPC",
-      chapter: row.profileMode, raw: profile, extra: preparation, sourceActorId: row.sourceActorId,
+      chapter: row.profileMode, raw: profile, extra: preparation, sourceActorId: row.sourceActorId, actions:profileActions.get(row.profileId) ?? [],
+      stages,
       talents: (assignments.get(row.sourceActorId) ?? []).map(assignment => ({id:assignment.talentId,
         name:contentById.get(assignment.talentId)?.name ?? contentById.get(assignment.talentId)?.title ?? assignment.talentId,
         rank:assignment.rank}))});
@@ -372,10 +387,79 @@ export async function openRc14Workspace(id) {
         const actorId = await rc14ActorId(model.archive.manifest.id, row.sourceActorId, AdventurersTomeMigrationCore.digest);
         assertPrivate();
         if (selected !== row || controller.signal.aborted) return;
-        if (game.actors.get(actorId)) detail.append(button("Open Genesys sheet", () => game.actors.get(actorId)?.sheet.render(true)));
+        const actor = game.actors.get(actorId);
+        if (actor) detail.append(button("Open Genesys sheet", () => actor.sheet.render(true)));
+        if (row.stages.length) {
+          const label = append("label","GM stage reference ");
+          const choices = document.createElement("select");
+          choices.add(new Option("Base profile",""));
+          for (const stage of row.stages) choices.add(new Option(stage.stageSource.title,stage.id));
+          choices.value = readWorldState().phaseReferences?.[row.id] ?? "";
+          label.append(choices);
+          detail.append(button("Select stage reference",async () => {
+            const stageId = choices.value;
+            if (stageId && !row.stages.some(stage=>stage.id===stageId)) throw Error("Stage binding no longer available.");
+            await saveWorldState(state=>({...state,phaseReferences:{...state.phaseReferences,[row.id]:stageId}}));
+            if (selected === row && !controller.signal.aborted) await renderDetail(row);
+          }));
+          const current = row.stages.find(stage=>stage.id===choices.value);
+          if (current) {
+            append("p","Selected GM reference. The existing Actor and its equipment are preserved.");
+            append("pre",content(current.stageSource));
+          }
+        }
+        if (actor && row.id === rc14ApprovedPhase) {
+          const phase = await rc14PhaseAttack(model.archive,actor,{digest:AdventurersTomeMigrationCore.digest});
+          assertPrivate();
+          if (selected !== row || controller.signal.aborted) return;
+          if (phase) {
+            const {item:phaseAttack,legacySourceId} = phase;
+            const findPhaseItem = () => actor.items.get(phaseAttack._id) ?? (legacySourceId &&
+              actor.items.find(item => item.getFlag(ID,"gapAttackId") === legacySourceId));
+            const existing = findPhaseItem();
+            const active = existing?.system.equipped === true;
+            if (!active) append("p","Activate this only after the form has been revealed in play. Foundry can send ordinary Claws mechanics to player clients.");
+            detail.append(button(active ? "Return to base combat phase" : "Activate revealed Claws phase", async () => {
+              assertPrivate();
+              if (game.users.activeGM?.id !== game.user.id || game.actors.get(actorId) !== actor ||
+                  actor.getFlag(ID,"gapProtectedNpc") || controller.signal.aborted) throw Error("The GM or Actor changed.");
+              const current = findPhaseItem();
+              if (Boolean(current?.system.equipped) !== active) throw Error("The phase changed. Open the profile again.");
+              if (current) {
+                if (current.type !== "weapon" || current.system.skillId !== phaseAttack.system.skillId ||
+                    current.system.damage !== phaseAttack.system.damage || current.system.damageCharacteristic !== "none" ||
+                    current.system.critical !== phaseAttack.system.critical || current.system.range !== phaseAttack.system.range ||
+                    JSON.stringify(current.system.qualities.map(({id,rank})=>({id,rank}))) !== JSON.stringify(phaseAttack.system.qualities)) {
+                  throw Error("An existing phase weapon has edited mechanics. Review that Item before changing phase.");
+                }
+                const updated = await current.update({"system.equipped":!active,"flags.genesys-vtt.printedEquipment":!active},
+                  {genesysEquipment:true});
+                if (!updated || current.system.equipped === active) throw Error("Genesys could not switch the phase weapon.");
+              } else {
+                await actor.createEmbeddedDocuments("Item",[phaseAttack],{keepId:true});
+              }
+              if (selected === row && !controller.signal.aborted) await renderDetail(row);
+            }));
+          }
+        }
         if (row.talents.length) {
           append("h4", "Private talents and abilities");
           for (const talent of row.talents) detail.append(link("Talents", talent.id, talent.name + " · Rank " + talent.rank));
+        }
+        if (row.actions.length) {
+          const sourceActions = append("details","");
+          const label = document.createElement("summary");
+          label.textContent = "GM source actions and manual rules";
+          sourceActions.append(label);
+          for (const action of row.actions) {
+            const reference = document.createElement("p");
+            const mechanic = action.nativeSystemReviewOnly;
+            reference.textContent = action.name + " · " + (mechanic
+              ? [mechanic.skillId,"Damage "+mechanic.damage,mechanic.damageCharacteristic,"Critical "+mechanic.critical,mechanic.range,
+                ...mechanic.qualities.map(({id,rank})=>id+" "+rank)].join(" · ")
+              : action.status);
+            sourceActions.append(reference);
+          }
         }
       }
       if (row.group === "Encounters") for (const participant of row.raw.participants ?? []) {

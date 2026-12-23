@@ -81,6 +81,7 @@ import './migration-portraits.js';
       importGapReference:function(){return this.importGapReference();},
       importRc14Archive:function(){return this.importRc14Archive();},
       openRc14Archive:function(){return this.openRc14Archive();},
+      downloadRc14Attacks:function(){return this.downloadRc14Attacks();},
       importGapBrief:function(_event,button){return this.importGapBrief(button.dataset.encounterId);},
       openGapBrief:function(){return this.openGapBrief();},
       importGapEncounter:function(_event,button){return this.importGapEncounter(button);},
@@ -323,6 +324,14 @@ import './migration-portraits.js';
     async openRc14Archive() {
       gm();
       if (this.gapFull?.id) return (await import("./gap-rc14-workspace.mjs")).openRc14Workspace(this.gapFull.id);
+    }
+
+    downloadRc14Attacks() {
+      gm();
+      const report = this.gapFull?.actorReport.attackInventory;
+      if (!report || !api()?.securePrivateVault?.unlocked()) return;
+      foundry.utils.saveDataToFile(JSON.stringify({...report,packId:this.gapPreview.id,
+        version:this.gapPreview.version},null,2),"application/json","rc14-attack-reconciliation-gm.json");
     }
 
     gapInstallEnv(signal, {repairPrivateAttacks = false, updateCampaignInfo = false} = {}) {

@@ -36,6 +36,7 @@
       {{#if gapFull.actorIssue}}<p class="at-migration-notice">{{gapFull.actorIssue}}</p>{{/if}}
       {{#if gapFull.vaultReport}}<p>{{gapFull.vaultReport.actors}} Actors linked to {{gapFull.vaultReport.notes}} Private Vault records.</p>
       {{#each gapFull.vaultReport.issues}}<p class="at-migration-notice">{{this}}</p>{{/each}}{{/if}}
+      {{#if gapFull.actorReport.attackInventory}}<button type="button" data-action="downloadRc14Attacks">Download GM attack reconciliation ({{gapFull.actorReport.attackInventory.records.length}} rows)</button>{{/if}}
       {{#if gapFull.actorReport.issues.length}}<details><summary>{{gapFull.actorReport.issues.length}} Actor import issues</summary>{{#each gapFull.actorReport.issues}}<p>{{name}} · {{reason}}</p>{{/each}}</details>{{/if}}
       <button type="button" data-action="openRc14Archive">Open RC14 in Tome</button>{{/if}}
       {{else}}

@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {standardActorData} from "../scripts/gap-rc14-actors.mjs";
+import {reconcileRc14ProfileAttacks} from "../scripts/gap-rc14-attacks.mjs";
 
 const base = {
   profileMode:"Standard", visibility:"player-public", documentType:"monster", genesysRole:"minion", name:"Published alias",
@@ -12,6 +13,25 @@ const base = {
     damageModel:"fixed-total",damageCharacteristic:null,addCharacteristic:false,damage:6,criticalRating:3,range:"engaged",
     attackType:"natural",equipmentState:"innate",meleeProfile:"brawl",qualities:[]}]
 };
+
+test("the RC14 owner policy adds distinct natural actions, holds missing gear and uses native Unarmed", () => {
+  const native = {skillId:"brawl",attackMode:"melee",engagedProfile:"auto",damageCharacteristic:"brawn",
+    damage:3,critical:3,range:"engaged",qualities:[]};
+  const reviewed = (id,name,sourceActionKind,nativeSystemReviewOnly=native) => ({id,name,sourceActionKind,
+    sourceActorId:"source",profileId:"profile",sourceEvidence:{status:"direct"},nativeSystemReviewOnly});
+  const index = {grouped:new Map([["profile",[
+    reviewed("a","Claws","natural"), reviewed("b","Tail Strike","natural"),
+    reviewed("c","Sword","held-melee"), reviewed("d","Unarmed Strike","unarmed",{...native,damage:0,critical:5,qualities:[{id:"knockdown",rank:1}]})
+  ]]])};
+  const data = {items:[]};
+  const profile = {id:"profile"};
+  const states = reconcileRc14ProfileAttacks("source",profile,data,null,{},index);
+  assert.deepEqual(states.map(row=>row.status),["native","native","manual","native-unarmed"]);
+  assert.deepEqual(data.items.map(item=>item.handle),["a","b"]);
+  const privateData = {items:[]};
+  reconcileRc14ProfileAttacks("source",profile,privateData,null,{privateSource:true},index);
+  assert.deepEqual(privateData.items,[]);
+});
 
 test("Standard RC14 actor projects only mechanical and approved presentation fields", () => {
   const result = standardActorData({...base, sourceActorId:"private-name", futurePhase:"secret"});
