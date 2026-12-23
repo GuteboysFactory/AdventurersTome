@@ -61,3 +61,28 @@ test("the reviewed rank fills zero without changing unrelated skills", () => {
   assert.deepEqual(result.changes["system.skills"],[brawl,{id:"arcana",rank:3,career:true,characteristicOverride:"willpower"}]);
   assert.equal(live.system.skills[1].rank,0);
 });
+
+test("production Acid uses the native damage classification and preserves the other effects and ID", () => {
+  const document = baseActor();
+  const acid = {card:{...card,id:"acid-source",recipe:{manualEnergy:"acid"}},
+    spell:{...spell,id:"gap-acid",name:"Burning Hands",actionId:"attack",effects:{"close-combat":1,acid:1}}};
+  const caster = {...binding,cards:[acid],production:true};
+  const prepareAcid = (actor,spec) => {
+    prepare(actor,spec);
+    assert.deepEqual(spec.effects,{"close-combat":1,acid:1});
+    return {attackProfile:{damageType:"acid"}};
+  };
+  const older = projectRc14Magic(caster,document,null,()=>{assert.fail("An older runtime must not prepare Acid");});
+  assert.equal(older.outcomes[0].status,"manual-acid");
+  assert.deepEqual(older.changes,{});
+  const wrongType = projectRc14Magic(caster,document,null,()=>({attackProfile:{damageType:"untyped"}}),true);
+  assert.equal(wrongType.outcomes[0].status,"blocked");
+  assert.equal(wrongType.changes["flags.genesys-vtt.spells26"],undefined);
+  const first = projectRc14Magic(caster,document,null,prepareAcid,true);
+  applyRc14MagicToActor(document,first.changes);
+  assert.deepEqual(document.flags[SID].spells26,[acid.spell]);
+  const second = projectRc14Magic(caster,document,document,prepareAcid,true);
+  assert.equal(second.outcomes[0].spellId,"gap-acid");
+  assert.equal(second.outcomes[0].status,"reused");
+  assert.deepEqual(second.changes,{});
+});

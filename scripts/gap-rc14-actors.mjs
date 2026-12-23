@@ -240,7 +240,7 @@ export async function installRc14Actors(plan, env, title) {
   function recordSpells(outcomes, actor) {
     const spells = actor.getFlag(SID,"spells26") ?? [];
     for (const row of outcomes) {
-      spellOutcomes.set(row.id, row.status === "blocked" || spells.some(spell => spell?.id === row.spellId)
+      spellOutcomes.set(row.id, ["blocked","manual-acid"].includes(row.status) || spells.some(spell => spell?.id === row.spellId)
         ? row : {...row,status:"blocked",reason:"The spell identity could not be verified after writing."});
     }
   }
@@ -376,7 +376,7 @@ export async function installRc14Actors(plan, env, title) {
           await saved.deleteEmbeddedDocuments("Item",[existing.id]);
         }
         if (entry.magic) {
-          const magic = projectRc14Magic(entry.magic,document,saved,env.prepareMagic);
+          const magic = projectRc14Magic(entry.magic,document,saved,env.prepareMagic,env.nativeAcid);
           if (Object.keys(magic.changes).length) {
             check();
             await saved.update(magic.changes);
@@ -388,7 +388,7 @@ export async function installRc14Actors(plan, env, title) {
       } else {
         const fresh = {...document, folder, ...(config.portrait && {img:config.portrait}),
           ...(config.token && {prototypeToken:{texture:{src:config.token}}})};
-        const magic = entry.magic ? projectRc14Magic(entry.magic,fresh,null,env.prepareMagic) : null;
+        const magic = entry.magic ? projectRc14Magic(entry.magic,fresh,null,env.prepareMagic,env.nativeAcid) : null;
         if (magic) {
           applyRc14MagicToActor(fresh,magic.changes);
           env.validateActor(fresh);

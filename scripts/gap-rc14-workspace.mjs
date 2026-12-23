@@ -473,6 +473,9 @@ export async function openRc14Workspace(id) {
         const card = row.raw;
         if (row.sourceIndex === "production-spellbook" || model.publishedSpellIds.has(row.id)) {
           append("p","Imported into the Genesys spellbook for eligible Standard Actors. See the import receipt for its installed status.");
+        } else if (model.archive.manifest.packVersion === "0.9.9-rc14" && card.recipe?.manualEnergy === "acid" &&
+            game.genesysMagic?.actionCatalog?.attack?.effects?.some(effect=>effect.id === "acid")) {
+          append("p","This recipe uses native Genesys Acid damage on Standard Actors. See the import receipt for its installed status.");
         } else if (row.sourceIndex === "casting") append("p", rc14CastingDisposition(card).reason);
         if (row.sourceIndex === "manual-magic") append("p", card.manualUseAllowed ? "Use the reviewed GM procedure." : "Retained for reference without approval for use.");
         if (card.activeAlternativeId) detail.append(link("Magic and summons", card.activeAlternativeId, "Open reviewed alternative"));

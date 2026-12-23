@@ -129,10 +129,12 @@ export function completeRc14Coverage(coverage, actorReport, vaultReport, actorPl
   const spellResults = new Map((actorReport.magic ?? []).map(row => [row.id,row]));
   const byProfile = new Map(actors.map(row => [row.profileId,row]));
   const casting = coverage.records.casting?.map(row => {
-    if (row.status !== "native-candidate") return row;
+    const acid = coverage.version === "0.9.9-rc14" && row.manualEnergy === "acid";
+    if (row.status !== "native-candidate" && !acid) return row;
     if (byProfile.get(row.profileId)?.status === "protected") return {...row,status:"private",
       reason:"The GM kept this Actor protected. The recipe remains in the private archive."};
     const outcome = spellResults.get(row.id);
+    if (outcome?.status === "manual-acid") return {...row,...outcome,status:"needs-genesys"};
     if (outcome && outcome.status !== "blocked") return {...row, ...outcome, status:"native", reason:undefined};
     return {...row,...outcome,status:"not-imported",reason:outcome?.reason ?? "No installed Actor matches this spell."};
   }) ?? [];
@@ -149,6 +151,7 @@ export function completeRc14Coverage(coverage, actorReport, vaultReport, actorPl
       attacks:actorReport.attackInventory?.records.filter(row => ["created","reused"].includes(row.status)).length ?? 0,
       spells:casting.filter(row => row.status === "native").length},
     spellsNotImported:casting.filter(row => row.status === "not-imported").length,
+    mechanicsPending:casting.filter(row => row.status === "needs-genesys").length,
     protectedActors:actorReport.protected, retiredProfiles:actorReport.retired,
     records:{...coverage.records, actors, casting, skillChanges, attacks:actorReport.attackInventory?.records ?? []},
     privateVault:{actors:vaultReport.actors, notes:vaultReport.notes},
