@@ -2,6 +2,7 @@ import {rc14ActorId} from "./gap-rc14-actors.mjs";
 import {applyRc14ManualClaim, knownStock} from "./gap-rc14-claims.mjs";
 import {previewGap, getGapAdventureSource} from "./gap-preview.mjs";
 import {rc14ArchiveAccess, rc14Archives, loadRc14Archive} from "./gap-rc14-archive.mjs";
+import {inspectRc14Coverage, rc14CastingDisposition} from "./gap-rc14-coverage.mjs";
 
 const ID = "adventurers-tome";
 const api = () => game.modules.get(ID).api;
@@ -10,10 +11,35 @@ const cache = new Map(), openWindows = new Set();
 const profileSources = new Map();
 const by = (rows, key) => new Map(rows.map(row => [row[key], row]));
 const content = row => JSON.stringify(row, null, 2);
-const groups = ["Encounters", "Areas", "Profiles", "GM maps", "Rewards", "Reveal", "Chapter plans", "Items", "Talents", "Adventure content", "Magic and summons", "Manual rules", "Private indexes"];
+const groups = ["Encounters", "Areas", "Profiles", "GM maps", "Rewards", "Reveal", "Chapter plans", "Quests", "Objectives",
+  "Clues", "Handouts", "Journals", "Locations", "Relationships", "Items", "Talents", "Tables", "Rules",
+  "Adventure content", "Magic and summons", "Manual rules", "Private indexes"];
+const archiveGroups = {
+  items:"Items", talents:"Talents", quests:"Quests", clues:"Clues", handouts:"Handouts",
+  locations:"Locations", rules:"Rules", tables:"Tables", chapters:"Chapter plans"
+};
+const refId = reference => typeof reference === "string" ? reference : reference?.id ?? reference?.sourceId;
 
 function assertPrivate() {
   if (!rc14ArchiveAccess()) throw Error("Unlock Private Vault to open this adventure.");
+}
+
+export function rc14RevealText(candidate, source) {
+  if (candidate.defaultGrant !== false || candidate.recipientPolicy !== "explicit-selected-users") return null;
+  const {subjectType, subjectId, payloadSource} = candidate;
+  let payload = candidate.playerPayload;
+  if (subjectType === "handout" || subjectType === "known-information") {
+    if (source?.id !== subjectId || payloadSource?.recordId !== subjectId ||
+        !["player-revealable", "gm-private"].includes(source.visibility) || source.defaultVisible !== false ||
+        !payloadSource.allowlist?.includes("playerPayload.title") || !payloadSource.allowlist?.includes("playerPayload.text")) return null;
+    if (subjectType === "handout" && (source.recordKind !== "handout" || source.visibility !== "player-revealable")) return null;
+    if (subjectType === "known-information" && !source.entryPath?.startsWith("character-profiles/reveal/")) return null;
+    payload = source.playerPayload;
+  } else if (subjectType !== "actor-identity") return null;
+  const title = payload?.title ?? (subjectType === "actor-identity" ? payload?.name : undefined);
+  if (typeof title !== "string" || !title.trim() || typeof payload?.text !== "string" || !payload.text.trim() ||
+      (Array.isArray(payload.images) && payload.images.length)) return null;
+  return {title, text:payload.text};
 }
 
 async function indexedFiles(archive, pattern) {
@@ -43,12 +69,14 @@ export async function inspectRc14(archive) {
     known.set(name, await json(path));
   }
   const pick = name => known.get(name).records;
-  const [campaign, profiles, maps, assets, reveals, profileFiles, encounters, areas, extras, changes] = await Promise.all([
+  const [campaign, profiles, maps, assets, reveals, profileFiles, encounters, areas, extras, changes,
+    relationships, talentIndex, attackBindings, characterIndex] = await Promise.all([
     json(manifest.entry), json(play.bindingIndex), json(release.gmMapJournalIndex), json(manifest.assetInventory),
     json(play.revealIndex), indexedFiles(archive, /^(?:private-profiles|play-profiles)\/.*\.json$/),
     indexedFiles(archive, /^encounters\/.*\.json$/), indexedFiles(archive, /^areas\/.*\.json$/),
-    indexedFiles(archive, /^(?:quests|clues|handouts|actors|items|locations|talents|rules|character-profiles)\/.*\.json$/),
-    json(manifest.sourceChangesIndex)
+    indexedFiles(archive, /^(?:quests|clues|handouts|actors|items|locations|talents|rules|tables|chapters|character-profiles)\/.*\.json$/),
+    json(manifest.sourceChangesIndex), json(manifest.relationshipIndex), json(manifest.talentIndex),
+    json(play.itemBindingIndex), json(manifest.characterProfileContract.index)
   ]);
   if (!found.has(changes.previousSourceChangesIndex) || !changes.preserveWorldState ||
       !changes.preserveFoundryUUIDs || !changes.preserveClaimReceipts || !changes.preserveRevealState) {
@@ -82,6 +110,8 @@ export async function inspectRc14(archive) {
     if (alias.canonicalEncounterId && !encounterById.has(alias.canonicalEncounterId)) throw Error("An RC14 encounter alias has no destination.");
   }
   const rows = new Map(groups.map(key => [key, []]));
+  const surfacedPaths = new Set([manifest.entry, play.bindingIndex, release.gmMapJournalIndex,
+    play.revealIndex, manifest.relationshipIndex, manifest.sourceChangesIndex, ...indexPaths.map(([,path]) => path)]);
   function add(group, row) { rows.get(group).push({...row, group}); }
   const names = by(chapters, "id");
   const assignments = new Map();
@@ -94,6 +124,7 @@ export async function inspectRc14(archive) {
     const alias = aliases.get(row.id);
     add("Encounters", {id: row.id, name: row.name, chapter: names.get(row.chapterId)?.title, alias, raw: row,
       extra: preparations.get(row.id), canonical: canonical.get(row.id)});
+    surfacedPaths.add(row.entryPath);
   }
   for (const row of areas) add("Areas", {id: row.id, name: row.name, chapter: names.get(row.chapterId)?.title,
     raw: row, extra: areaPreparation.get(row.id)});
@@ -113,21 +144,38 @@ export async function inspectRc14(archive) {
       talents: (assignments.get(row.sourceActorId) ?? []).map(assignment => ({id:assignment.talentId,
         name:contentById.get(assignment.talentId)?.name ?? contentById.get(assignment.talentId)?.title ?? assignment.talentId,
         rank:assignment.rank}))});
+    surfacedPaths.add(profile.entryPath);
+    for (const stage of stages) surfacedPaths.add(stage.entryPath);
   }
   for (const row of maps.records) add("GM maps", {id: row.id, name: row.title, raw: row, media: assetById.get(row.assetId)});
   for (const row of rewards) add("Rewards", {id: row.id, name: row.originalClaimPlan?.title ?? areaById.get(row.sourceAreaId)?.name
     ?? "Reward reference", raw: row, areaId: row.sourceAreaId});
-  for (const row of reveals.records) add("Reveal", {id: row.id, name: row.playerPayload?.name ?? row.playerPayload?.title ?? "Reveal candidate", raw: row});
-  for (const row of pick("chapter-preparation")) add("Chapter plans", {id: row.id, name: names.get(row.chapterId)?.title ?? row.chapterId, raw: row});
-  for (const row of extras) add(row.entryPath.startsWith("items/") ? "Items" : row.entryPath.startsWith("talents/") ? "Talents" : "Adventure content",
-    {id: row.id, name: row.name ?? row.title ?? row.playerTitle ?? row.recordKind ?? row.id,
-    chapter: names.get(row.chapterId)?.title ?? row.entryPath.split("/")[0], raw: row});
-  for (const path of paths.filter(path => /^(?:journals|docs)\/.*\.md$/.test(path))) {
-    add("Adventure content", {id: path, name: path.split("/").at(-1), chapter: path.split("/")[0], path});
+  const revealBySubject = new Map();
+  for (const row of reveals.records) {
+    const projection = rc14RevealText(row, contentById.get(row.subjectId));
+    add("Reveal", {id:row.id, name:projection?.title ?? "Reveal reference", raw:row, projection});
+    revealBySubject.set(row.subjectId,row.id);
+  }
+  const chapterPreparations = by(pick("chapter-preparation"), "chapterId");
+  for (const row of extras) {
+    const root = row.entryPath.split("/")[0];
+    add(row.entryPath === "quests/objectives.json" ? "Objectives" : archiveGroups[root] ?? "Adventure content",
+      {id:row.id, name:row.name ?? row.title ?? row.playerTitle ?? row.id,
+        chapter:names.get(row.chapterId)?.title ?? root, raw:row, extra:root === "chapters" ? chapterPreparations.get(row.id) : undefined});
+    surfacedPaths.add(row.entryPath);
+  }
+  for (const row of relationships.records) add("Relationships", {id:row.id,
+    name:[contentById.get(row.fromActorId)?.name, contentById.get(row.toActorId)?.name].filter(Boolean).join(" → ") || row.id, raw:row});
+  for (const row of areas) surfacedPaths.add(row.entryPath);
+  for (const row of maps.records) surfacedPaths.add(assetById.get(row.assetId).path);
+  for (const path of paths.filter(path => /^(?:(?:journals|docs)\/.*|README)\.md$/.test(path))) {
+    add(path.startsWith("journals/") ? "Journals" : "Adventure content",
+      {id:path, name:path.split("/").at(-1).replace(/\.md$/, "").replaceAll("-", " "), path});
+    surfacedPaths.add(path);
   }
   for (const label of ["casting", "manual-magic", "controlled-summon-routes"]) {
-    for (const row of pick(label)) add("Magic and summons", {id: row.id, name: row.name ?? row.title ?? row.spellName ?? row.id,
-      chapter: label.replaceAll("-", " "), raw: row});
+    for (const row of pick(label)) add("Magic and summons", {id: row.id, name: row.sourceName ?? row.name ?? row.title ?? row.spellName ?? row.id,
+      sourceIndex:label, chapter:label.replaceAll("-", " "), raw:row});
   }
   for (const label of ["manual-damage-rules", "creature-manual-procedures", "item-use", "hazards"]) {
     for (const row of pick(label)) add("Manual rules", {id: row.id, name: row.name ?? row.title ?? row.id,
@@ -135,8 +183,29 @@ export async function inspectRc14(archive) {
   }
   for (const [label, raw] of known) add("Private indexes", {id: label, name: label.replaceAll("-", " "), raw});
   add("Private indexes", {id: changes.id, name: "Source changes", raw: changes});
-  return {archive, chapters, rows, encounterCount: encounters.length, areaCount: areas.length, mapCount: maps.records.length,
-    profileCount: profiles.records.length, rewardCount: rewards.length};
+  const coverage = inspectRc14Coverage({archive, rows, known, chapters, assets:assets.assetFiles, surfacedPaths,
+    locations:extras.filter(({entryPath,recordKind}) => entryPath.startsWith("locations/") && recordKind !== "location-index").length,
+    evidence:{talentDefinitions:talentIndex.definitions.length, attackBindings:attackBindings.records.length,
+      characterProfiles:characterIndex.profiles.length}});
+  const lookups = new Map([...rows].map(([group, entries]) => [group, by(entries, "id")]));
+  const profilesByActor = by(rows.get("Profiles"), "sourceActorId");
+  const storyByEncounter = new Map();
+  for (const group of ["Quests", "Objectives", "Clues", "Handouts"]) for (const row of rows.get(group)) {
+    for (const id of row.raw.encounterIds ?? []) {
+      const links = storyByEncounter.get(id) ?? [];
+      links.push(row);
+      storyByEncounter.set(id, links);
+    }
+  }
+  const magicByProfile = new Map();
+  for (const row of rows.get("Magic and summons")) {
+    const links = magicByProfile.get(row.raw.profileId) ?? [];
+    links.push(row);
+    magicByProfile.set(row.raw.profileId, links);
+  }
+  return {archive, chapters, rows, lookups, profilesByActor, storyByEncounter, magicByProfile, revealBySubject, coverage,
+    encounterCount:encounters.length, areaCount:areas.length, mapCount:maps.records.length,
+    profileCount:profiles.records.length, rewardCount:rewards.length};
 }
 
 export function rememberRc14(id, model) {
@@ -262,11 +331,8 @@ async function recordReward(row) {
 }
 
 async function sendReveal(row, recipient) {
-  const payload = row.raw;
-  const name = payload.playerPayload?.name ?? payload.playerPayload?.title;
-  const text = payload.playerPayload?.text;
-  if (payload.defaultGrant !== false || payload.recipientPolicy !== "explicit-selected-users" ||
-      typeof name !== "string" || typeof text !== "string" || !api().privateWhisper?.send) {
+  const payload = row.projection;
+  if (!payload || !api().privateWhisper?.send) {
     throw Error("This Reveal needs a supported recipient and payload.");
   }
   if (!recipient) throw Error("Choose a player to receive the introduction.");
@@ -280,7 +346,7 @@ async function sendReveal(row, recipient) {
   authorize();
   const prior = readWorldState().reveals?.[row.id]?.[recipient];
   if (prior) throw Error("This recipient already received this introduction.");
-  const message = await api().privateWhisper.send({version:1, kind:"text", title:name, text}, [recipient], {guard:authorize});
+  const message = await api().privateWhisper.send({version:1, kind:"text", ...payload}, [recipient], {guard:authorize});
   await saveWorldState(state => ({...state,reveals:{...state.reveals,
     [row.id]:{...state.reveals?.[row.id],[recipient]:message.id}}}));
   ui.notifications.info("The selected player received the introduction in an encrypted Tome whisper.");
@@ -333,11 +399,21 @@ export async function openRc14Workspace(id) {
       return element;
     };
     function link(group, id, label) {
-      const found = model.rows.get(group).find(row => row.id === id);
-      return found ? button(label, () => renderDetail(found)) : document.createTextNode(label);
+      const found = model.lookups.get(group).get(id);
+      return found ? button(label ?? found.name, () => renderDetail(found))
+        : document.createTextNode((label ?? id) + " (source reference unavailable)");
     }
     function append(tag, text) {
       const element = document.createElement(tag); element.textContent = text; detail.append(element); return element;
+    }
+    async function resolveActor(sourceActorId) {
+      const actorId = await rc14ActorId(model.archive.manifest.id, sourceActorId, AdventurersTomeMigrationCore.digest);
+      assertPrivate();
+      const actor = game.actors.get(actorId);
+      return actor?.getFlag(ID, "gapStandardReference") ? actor : null;
+    }
+    function linkRecords(group, ids) {
+      for (const id of new Set((ids ?? []).map(refId).filter(Boolean))) detail.append(link(group, id));
     }
     async function renderDetail(row) {
       assertPrivate(); selected = row; detail.replaceChildren();
@@ -362,15 +438,45 @@ export async function openRc14Workspace(id) {
         detail.append(rooms);
         return;
       }
-      if (["Magic and summons", "Manual rules"].includes(row.group)) append("p", "Use this as a GM reference. It does not roll, spend resources or create documents.");
-      if (row.group === "Reveal") {
-        const label = append("label", "Confirm the introduction in play and choose a recipient");
+      if (row.group === "Manual rules") append("p", "Follow the GM procedure during play.");
+      if (row.group === "Magic and summons") {
+        const card = row.raw;
+        if (row.sourceIndex === "casting") append("p", rc14CastingDisposition(card).reason);
+        if (row.sourceIndex === "manual-magic") append("p", card.manualUseAllowed ? "Use the reviewed GM procedure." : "Retained for reference without approval for use.");
+        if (card.activeAlternativeId) detail.append(link("Magic and summons", card.activeAlternativeId, "Open reviewed alternative"));
+        if (card.profileId) detail.append(link("Profiles", card.profileId, "Open caster profile"));
+        if (card.designApproved === true && card.disposition === "approved-design-standard-gm-staging-runtime-pending" &&
+            card.recipe?.input && typeof game.genesysMagic?.prepare === "function") {
+          const output = append("p", "");
+          output.setAttribute("role", "status");
+          detail.append(button("Check recipe against current Genesys Actor", async () => {
+            const actor = await resolveActor(card.sourceActorId);
+            if (controller.signal.aborted || selected !== row) return;
+            if (!actor || actor.getFlag(ID, "gapProtectedNpc") || actor.system.role !== card.role) {
+              output.textContent = "The bound Standard Actor and approved role must match the recipe.";
+              return;
+            }
+            try {
+              const prepared = game.genesysMagic.prepare(actor, card.recipe.input);
+              output.textContent = "Current Genesys preview · Difficulty " + prepared.totalDifficulty +
+                " · Strain cost " + prepared.magicCostStrain + ". Use the source cadence and target instructions for GM staging.";
+            } catch (error) {
+              output.textContent = "Genesys could not prepare this recipe on the current Actor. " + error.message;
+            }
+          }));
+        }
+      }
+      if (row.group === "Reveal" && row.projection) {
+        const label = append("label", "Choose a player to receive the approved text");
         const recipient = document.createElement("select");
         recipient.name = "rc14-reveal-recipient";
         recipient.add(new Option("Select a player", ""));
         for (const user of game.users.contents.filter(user => !user.isGM)) recipient.add(new Option(user.name, user.id));
         label.append(recipient);
-        detail.append(button("Send encrypted introduction", () => sendReveal(row, recipient.value)));
+        detail.append(button(row.raw.subjectType === "actor-identity" ? "Send encrypted introduction" : "Send approved text",
+          () => sendReveal(row, recipient.value)));
+      } else if (row.group === "Reveal") {
+        append("p", "This record has no supported, approved text to send to players.");
       }
       if (row.group === "Rewards") {
         append("p", "Manual reward. Check earlier withdrawals and the combined stock cap before awarding anything.");
@@ -383,11 +489,17 @@ export async function openRc14Workspace(id) {
         if (ledger) append("pre", content(ledger));
       }
       if (row.group === "Profiles" && row.sourceActorId) {
-        const actorId = await rc14ActorId(model.archive.manifest.id, row.sourceActorId, AdventurersTomeMigrationCore.digest);
-        assertPrivate();
+        const actor = await resolveActor(row.sourceActorId);
         if (selected !== row || controller.signal.aborted) return;
-        const actor = game.actors.get(actorId);
         if (actor) detail.append(button("Open Genesys sheet", () => actor.sheet.render(true)));
+        const magic = model.magicByProfile.get(row.id);
+        if (magic?.length) {
+          append("h4", "Magic and special casting");
+          if (actor && !actor.getFlag(ID, "gapProtectedNpc") && typeof game.genesysMagicComposer?.book === "function") {
+            detail.append(button("Open Genesys spellbook", () => game.genesysMagicComposer.book(actor)));
+          }
+          for (const spell of magic) detail.append(link("Magic and summons", spell.id, spell.name));
+        }
         if (row.stages.length) {
           const label = append("label","GM stage reference ");
           const choices = document.createElement("select");
@@ -427,15 +539,49 @@ export async function openRc14Workspace(id) {
           }
         }
       }
-      if (row.group === "Encounters") for (const participant of row.raw.participants ?? []) {
-        const actor = model.rows.get("Profiles").find(profile => profile.sourceActorId === participant.actorId);
-        if (actor) detail.append(link("Profiles", actor.id, (participant.quantity ?? 1) + " × " + actor.name));
+      if (row.group === "Encounters") {
+        for (const participant of row.extra?.plannedRoster ?? row.raw.participants ?? []) {
+          const sourceId = participant.sourceActorId ?? participant.actorId;
+          const profile = participant.profileId ? model.lookups.get("Profiles").get(participant.profileId) : model.profilesByActor.get(sourceId);
+          const label = (participant.count ?? participant.quantity ?? 1) + " × " + (profile?.name ?? sourceId);
+          const entry = append("p", "");
+          entry.append(link("Profiles", profile?.id ?? sourceId, label));
+          if (profile?.sourceActorId === sourceId) entry.append(button("Open Genesys sheet", async () => {
+            const actor = await resolveActor(sourceId);
+            if (!actor) throw Error("No installed Actor matches this roster entry.");
+            if (selected === row && !controller.signal.aborted) actor.sheet.render(true);
+          }));
+        }
+        for (const map of row.extra?.mapPlan?.gmJournalMapIds ?? []) {
+          detail.append(link("GM maps", map.mapId ?? map, "Open GM map"));
+        }
+        for (const story of model.storyByEncounter.get(row.id) ?? []) detail.append(link(story.group, story.id));
+        linkRecords("Rewards", row.extra?.rewardIds);
       }
-      if (row.group === "Areas") for (const encounter of row.raw.encounterIds ?? []) {
-        detail.append(link("Encounters", typeof encounter === "string" ? encounter : encounter.id, "Open encounter"));
+      if (["Quests", "Objectives", "Clues", "Handouts", "Areas", "Locations"].includes(row.group)) {
+        linkRecords("Encounters", row.raw.encounterIds);
+        linkRecords("Objectives", row.raw.objectiveIds);
+        linkRecords("Clues", row.raw.clueIds);
+        linkRecords("Handouts", row.raw.handoutIds);
+        linkRecords("Locations", row.raw.locationIds);
+        if (row.raw.questId) detail.append(link("Quests", row.raw.questId));
       }
-      if (row.group === "Encounters") for (const map of row.extra?.mapPlan?.gmJournalMapIds ?? []) {
-        detail.append(link("GM maps", map.mapId ?? map, "Open GM map"));
+      if (row.group === "Handouts" && model.revealBySubject.has(row.id)) {
+        detail.append(link("Reveal", model.revealBySubject.get(row.id), "Reveal to a player"));
+      }
+      if (row.group === "Chapter plans") {
+        for (const [label, group, ids] of [
+          ["Encounters", "Encounters", row.raw.encounterIds], ["Areas", "Areas", row.raw.areaIds],
+          ["Quests", "Quests", row.raw.questIds], ["Clues", "Clues", row.raw.clueIds],
+          ["Handouts", "Handouts", row.raw.handoutIds], ["Maps", "GM maps", row.raw.gmMapReferenceIds]
+        ]) {
+          if (!ids?.length) continue;
+          const section = append("details", "");
+          const heading = document.createElement("summary");
+          heading.textContent = label + " · " + ids.length;
+          section.append(heading);
+          for (const id of ids.map(refId).filter(Boolean)) section.append(link(group, id));
+        }
       }
       if (row.path) {
         const bytes = await model.archive.read(row.path, 1024 * 1024);

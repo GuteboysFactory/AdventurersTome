@@ -82,6 +82,7 @@ import './migration-portraits.js';
       importRc14Archive:function(){return this.importRc14Archive();},
       openRc14Archive:function(){return this.openRc14Archive();},
       downloadRc14Attacks:function(){return this.downloadRc14Attacks();},
+      downloadRc14Coverage:function(){return this.downloadRc14Coverage();},
       importGapBrief:function(_event,button){return this.importGapBrief(button.dataset.encounterId);},
       openGapBrief:function(){return this.openGapBrief();},
       importGapEncounter:function(_event,button){return this.importGapEncounter(button);},
@@ -277,6 +278,7 @@ import './migration-portraits.js';
         const {installGapReference} = await import("./gap-projection-import.mjs");
         const {planRc14Actors, installRc14Actors} = await import("./gap-rc14-actors.mjs");
         const {inspectRc14, rememberRc14} = await import("./gap-rc14-workspace.mjs");
+        const {completeRc14Coverage} = await import("./gap-rc14-coverage.mjs");
         const {saveRc14Archive, saveRc14GmActorNames} = await import("./gap-rc14-archive.mjs");
         const {planRc14Vault, saveRc14Vault} = await import("./gap-rc14-vault.mjs");
         const source = getGapAdventureSource(this.gapPreview), env = this.gapInstallEnv(signal);
@@ -316,14 +318,20 @@ import './migration-portraits.js';
         } catch (error) {
           actorIssue = error.message;
         }
+        const coverage = completeRc14Coverage(model.coverage, actorReport, vaultReport, plan, id => game.actors.get(id), actorIssue);
         this.gapFull = {id: entry.id, reused, chapters: model.chapters.length, encounters: model.encounterCount,
-          areas: model.areaCount, maps: model.mapCount, profiles: model.profileCount, rewards: model.rewardCount, actorIssue, actorReport, vaultReport};
+          areas: model.areaCount, maps: model.mapCount, profiles: model.profileCount, rewards: model.rewardCount,
+          actorIssue, actorReport, vaultReport, coverage};
       });
     }
 
     async openRc14Archive() {
       gm();
-      if (this.gapFull?.id) return (await import("./gap-rc14-workspace.mjs")).openRc14Workspace(this.gapFull.id);
+      if (!this.gapFull?.id) return;
+      const {openRc14Workspace} = await import("./gap-rc14-workspace.mjs");
+      const workspace = await openRc14Workspace(this.gapFull.id);
+      await this.minimize();
+      workspace.bringToFront();
     }
 
     downloadRc14Attacks() {
@@ -332,6 +340,13 @@ import './migration-portraits.js';
       if (!report || !api()?.securePrivateVault?.unlocked()) return;
       foundry.utils.saveDataToFile(JSON.stringify({...report,packId:this.gapPreview.id,
         version:this.gapPreview.version},null,2),"application/json","rc14-attack-reconciliation-gm.json");
+    }
+
+    downloadRc14Coverage() {
+      gm();
+      const report = this.gapFull?.coverage;
+      if (!report || !api()?.securePrivateVault?.unlocked()) return;
+      foundry.utils.saveDataToFile(JSON.stringify(report,null,2),"application/json","gap-import-coverage-gm.json");
     }
 
     gapInstallEnv(signal, {repairPrivateAttacks = false, updateCampaignInfo = false} = {}) {

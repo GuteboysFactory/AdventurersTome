@@ -36,6 +36,17 @@
       {{#if gapFull.actorIssue}}<p class="at-migration-notice">{{gapFull.actorIssue}}</p>{{/if}}
       {{#if gapFull.vaultReport}}<p>{{gapFull.vaultReport.actors}} Actors linked to {{gapFull.vaultReport.notes}} Private Vault records.</p>
       {{#each gapFull.vaultReport.issues}}<p class="at-migration-notice">{{this}}</p>{{/each}}{{/if}}
+      {{#if gapFull.coverage}}
+      <details>
+        <summary>Manifest coverage · {{gapFull.coverage.issues.length}} issues</summary>
+        <p>{{gapFull.coverage.fileCount}} of {{gapFull.coverage.expectedFiles}} archive files · {{gapFull.coverage.native.standardActors}} playable Standard Actors · {{gapFull.coverage.native.attacks}} native attack records.</p>
+        <p>{{gapFull.coverage.records.casting.length}} casting records in Tome · {{gapFull.coverage.mechanicsPending}} need Genesys runtime support for the reviewed recipe · {{gapFull.coverage.records.itemDefinitions.length}} source Item drafts retained for reference.</p>
+        <p>{{gapFull.coverage.scenes.reason}}</p>
+        <ul>{{#each gapFull.coverage.checks}}<li>{{category}} · {{found}} of {{expected}} · {{destination}}</li>{{/each}}</ul>
+        {{#each gapFull.coverage.issues}}<p class="at-migration-notice">{{this}}</p>{{/each}}
+      </details>
+      <button type="button" data-action="downloadRc14Coverage">Download GM import coverage</button>
+      {{/if}}
       {{#if gapFull.actorReport.attackInventory}}<button type="button" data-action="downloadRc14Attacks">Download GM attack reconciliation ({{gapFull.actorReport.attackInventory.records.length}} rows)</button>{{/if}}
       {{#if gapFull.actorReport.issues.length}}<details><summary>{{gapFull.actorReport.issues.length}} Actor import issues</summary>{{#each gapFull.actorReport.issues}}<p>{{name}} · {{reason}}</p>{{/each}}</details>{{/if}}
       <button type="button" data-action="openRc14Archive">Open RC14 in Tome</button>{{/if}}
