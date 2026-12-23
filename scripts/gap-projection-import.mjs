@@ -7,7 +7,10 @@ const privateRecord = row => row?.visibility === "gm-private" && row.defaultVisi
 const integer = (value, min, max) => Number.isInteger(value) && value >= min && value <= max;
 const skillId = value => typeof value === "string" && /^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(value);
 const encode = value => new TextEncoder().encode(JSON.stringify(value));
-const frozenRelease = "aa80de51afb4c9b0efcc8709b656208846b44139d2e454a3e0312099eb3f431a";
+const frozenReleases = new Map([
+  ["0.9.8-rc14", [63_012_943, "aa80de51afb4c9b0efcc8709b656208846b44139d2e454a3e0312099eb3f431a"]],
+  ["0.9.9-rc14", [63_419_636, "750b182d1905adc6475abcb3ad56b0bfeb86d96ba773cadb5d117c2736481eba"]]
+]);
 const defaultPortraits = new Set(["icons/svg/mystery-man.svg", "systems/genesys-vtt/assets/items/v1775/actor-human.svg"]);
 const characteristicKeys = ["brawn", "agility", "intellect", "cunning", "willpower", "presence"];
 
@@ -29,7 +32,8 @@ export async function previewGapProjection(manifest, file, json, digest) {
     projected: true, projectionContract: manifest.contractVersion, referenceReady: false};
   if (manifest.contractVersion !== "2.3.0-rc14" || manifest.rc14ReleaseContract?.version !== "1.0-rc14" ||
       manifest.standardPlayContract?.version !== "2.1.0-rc12" || typeof digest !== "function") return {preview};
-  if (file.size !== 63_012_943 || await digest(new Uint8Array(await file.arrayBuffer())) !== frozenRelease) return {preview};
+  const release = frozenReleases.get(manifest.packVersion);
+  if (!release || file.size !== release[0] || await digest(new Uint8Array(await file.arrayBuffer())) !== release[1]) return {preview};
   const contract = manifest.standardPlayContract;
   const [bindings, preparations, encounters, reveals] = await Promise.all([
     json(contract.bindingIndex), json(manifest.rc14ReleaseContract.privateIndexes["profile-preparation"]),
@@ -63,7 +67,8 @@ export async function previewGapProjection(manifest, file, json, digest) {
   preview.referenceReady = true;
   preview.profileCount = bindings.records.length;
   preview.encounterCount = encounters.records.length;
-  preview.protectionChoices = (await Promise.all(bindings.records.filter(row => row.profileMode === "Protected" &&
+  preview.protectionChoices = (await Promise.all(bindings.records.filter(row => (row.profileMode === "Protected" ||
+    manifest.packVersion === "0.9.9-rc14" && row.path.startsWith("private-profiles/")) &&
     !row.identityConflictQuarantine && preparations.records.some(p => p.profileId === row.profileId &&
       p.disposition !== "retired-reference-no-independent-actor")).map(async row => {
     const data = await json(row.path);

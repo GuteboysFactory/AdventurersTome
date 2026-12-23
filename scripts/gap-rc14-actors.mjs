@@ -1,5 +1,6 @@
 import {attackPolicy,readRc14AttackActions,reconcileRc14ProfileAttacks} from "./gap-rc14-attacks.mjs";
 import {applyRc14MagicToActor, bindRc14Magic, projectRc14Magic, readRc14Magic} from "./gap-rc14-magic.mjs";
+import {rc14ProductionGear, rc14ProductionTotals, rc14ProductionWeaponChanges, readRc14Production} from "./gap-rc14-production.mjs";
 
 const ID = "adventurers-tome";
 const SID = "genesys-vtt";
@@ -24,11 +25,11 @@ export function rc14ActorId(packId, sourceId, digest) {
   return digest(encode(actorKey(packId, sourceId))).then(sha => sha.slice(0, 16));
 }
 
-export function standardActorData(profile, {noncombat = false, declassifyBase = false} = {}) {
+export function standardActorData(profile, {noncombat = false, declassifyBase = false, production = false} = {}) {
   const {name, documentType, genesysRole: role, health, skills, defense, soak, group} = profile;
   const stats = profile.characteristics;
   const allowed = profile.visibility === "player-public" && profile.profileMode === "Standard" ||
-    declassifyBase && profile.visibility === "gm-private" && profile.profileMode === "Protected";
+    declassifyBase && profile.visibility === "gm-private" && (profile.profileMode === "Protected" || production && profile.profileMode === "Standard");
   if (!allowed || typeof name !== "string" || !name.trim() ||
       !["npc", "monster"].includes(documentType) || !roles.has(role) ||
       !characteristics.every(key => number(stats?.[key], 1, 6)) ||
@@ -44,7 +45,7 @@ export function standardActorData(profile, {noncombat = false, declassifyBase = 
   if (role === "minion" && (!number(group?.defaultSize, 1, 50) || !number(group?.individualWoundThreshold, 1, 100) ||
       !Array.isArray(group.skillIds) || !group.skillIds.every(id))) throw Error("Invalid minion group.");
   if (!Array.isArray(profile.attacks) || !Array.isArray(profile.equipment) ||
-      !declassifyBase && (profile.nativeTalents?.length || profile.spellRecipes?.length)) throw Error("Unsupported Standard NPC Items.");
+      !production && !declassifyBase && (profile.nativeTalents?.length || profile.spellRecipes?.length)) throw Error("Unsupported Standard NPC Items.");
   const items = (noncombat ? [] : profile.attacks).map(row => {
     if (!id(row.id) || typeof row.name !== "string" || !row.name.trim() || row.itemType !== "weapon" ||
         row.execution !== "genesys-native-attack" || !id(row.skillId) || !ranges.has(row.range) ||
@@ -63,11 +64,12 @@ export function standardActorData(profile, {noncombat = false, declassifyBase = 
       ...(row.attackType !== "equipment" && {naturalWeapon: true})}}, system: {
       skillId: row.skillId, damage: row.damage, damageCharacteristic: fixed ? "none" : row.damageCharacteristic,
       critical: row.criticalRating, range: row.range, attackMode: row.meleeProfile ? "melee" : "ranged", equipped,
+      ...(production && row.rangePolicy?.engagedAllowed === false && {engagedProfile:"heavy"}),
       qualities: row.qualities.map(({id: qualityId, rank}) => ({id:qualityId, rank}))
     }};
   });
   const armorSoak = profile.equipmentBonuses?.referenceDecomposition?.armorSoak;
-  for (const row of declassifyBase ? [] : profile.equipment) {
+  for (const row of declassifyBase || production ? [] : profile.equipment) {
     if (row.itemType !== "armor" || row.execution !== "reference-only-included-in-totals" || row.bonusesAlreadyIncluded !== true) {
       throw Error("Unsupported Standard equipment projection.");
     }
@@ -89,11 +91,11 @@ export function standardActorData(profile, {noncombat = false, declassifyBase = 
 
 export async function planRc14Actors(archive, reference, env, protectedProfiles = new Set()) {
   const {manifest, json} = archive, contract = manifest.standardPlayContract;
-  const [bindings, preparations, media, attackBindings, sourceIdentity, starting, inventory, attackIndex, magicIndex] = await Promise.all([
+  const [bindings, preparations, media, attackBindings, sourceIdentity, starting, inventory, attackIndex, magicIndex, production] = await Promise.all([
     json(contract.bindingIndex), json(manifest.rc14ReleaseContract.privateIndexes["profile-preparation"]),
     json(contract.mediaBindingIndex), json(contract.itemBindingIndex), json(manifest.sourceIdentityIndex),
     json(manifest.rc14ReleaseContract.privateIndexes["starting-components"]), json(manifest.assetInventory),readRc14AttackActions(archive),
-    readRc14Magic(archive, env.digest)
+    readRc14Magic(archive, env.digest), readRc14Production(archive)
   ]);
   const preparationById = new Map(preparations.records.map(row => [row.profileId, row]));
   const mediaById = new Map(media.records.map(row => [row.id, row]));
@@ -114,7 +116,14 @@ export async function planRc14Actors(archive, reference, env, protectedProfiles 
     if (profile.id !== row.profileId || profile.profileMode !== row.profileMode) throw Error("A RC14 profile did not match its binding.");
     const actorId = await rc14ActorId(manifest.id, row.sourceActorId, env.digest);
     const mark = (await env.digest(encode([manifest.id, profile.id, "reference"]))).slice(0, 16);
-    const sourceProtected = row.profileMode === "Protected";
+    const sourceProtected = row.profileMode === "Protected" || Boolean(production && row.path.startsWith("private-profiles/"));
+    const noncombat = preparation.disposition === "noncombat-reference-only";
+    const coverage = production?.profiles.get(row.profileId);
+    const productionMode = row.profileId === reference.profile.id ? "locked" : noncombat ? "noncombat" : row.profileMode;
+    if (production && (!coverage || coverage.sourceActorId !== row.sourceActorId || coverage.path !== row.path ||
+        coverage.mode !== productionMode || coverage.type !== profile.documentType || coverage.role !== profile.genesysRole)) {
+      throw Error("The production coverage does not match the RC14 binding.");
+    }
     const saved = env.get("Actor", actorId);
     const priorKey = saved?.getFlag(ID, "gapDocument")?.key;
     const correctLegacy = priorKey === JSON.stringify(actorKey(manifest.id, row.sourceActorId)) ||
@@ -128,11 +137,14 @@ export async function planRc14Actors(archive, reference, env, protectedProfiles 
     if (sourceProtected && protectedProfiles.has(row.profileId) && saved && !wasPlaceholder) {
       issues.push({name:profile.name, reason:"The Actor is already materialized as Standard. Its existing document and sharing history were preserved."});
     }
-    const noncombat = preparation.disposition === "noncombat-reference-only";
     const data = protectedActor ? {name:"Protected NPC",type:"npc",ownership:{default:0},items:[],system:{role:"rival"}} :
-      row.profileId === reference.profile.id ? reference.actor : standardActorData(profile,{noncombat,declassifyBase:sourceProtected});
+      row.profileId === reference.profile.id ? reference.actor : standardActorData(profile,{
+        noncombat,declassifyBase:sourceProtected,production:Boolean(production)});
+    if (production && !protectedActor && row.profileId !== reference.profile.id) {
+      data.items.push(...rc14ProductionGear(production,profile,coverage));
+    }
     const startingPlan = startingById.get(row.profileId);
-    const approvedStart = !protectedActor && startingPlan?.sourceActorId === row.sourceActorId &&
+    const approvedStart = !production && !protectedActor && startingPlan?.sourceActorId === row.sourceActorId &&
       startingPlan.ownerApproved === true && startingPlan.preserveWorldState === true &&
       startingPlan.equipmentProviders?.length === 0;
     let replacedUnarmed;
@@ -148,10 +160,15 @@ export async function planRc14Actors(archive, reference, env, protectedProfiles 
         }
       }
     }
-    const evaluated = reconcileRc14ProfileAttacks(row.sourceActorId,profile,data,saved,
+    const evaluated = production ? profile.attacks.map(attack => ({
+      sourceActionId:attack.id,profileId:row.profileId,sourceActorId:row.sourceActorId,name:attack.name,
+      status:protectedActor || noncombat ? "manual" : "native",
+      ...(protectedActor || noncombat ? {reason:"The profile is private or noncombat."} : {handle:attack.id})
+    })) : reconcileRc14ProfileAttacks(row.sourceActorId,profile,data,saved,
       {privateSource:sourceProtected,protectedActor,noncombat},attackIndex);
     const items = await Promise.all(data.items.map(async ({handle,rangePolicy,sourceName,...item}) => ({
       ...item, _id:(await env.digest(encode([actorId,handle]))).slice(0,16),
+      rangePolicy:rangePolicy ?? (item.system.engagedProfile === "heavy" ? {engagedAllowed:false} : undefined),
       flags:{...item.flags,[SID]:{printedEquipment:item.system.equipped !== false,...item.flags?.[SID]},
         ...(handle === formerPhaseClaws && {[ID]:{gapRc14StandardReady:true}})},
       legacySourceId:legacyByHandle.get(handle),handle,rangePolicy,sourceName
@@ -192,14 +209,15 @@ export async function planRc14Actors(archive, reference, env, protectedProfiles 
     }
     const gmName = protectedActor && typeof profile.name === "string" ? profile.name.trim() : "";
     const magic = !protectedActor && !noncombat ? bindRc14Magic(magicIndex,profile,row.sourceActorId) : null;
-    actors.push({profileId:profile.id, sourceActorId:row.sourceActorId, profilePath:row.path, document, artwork, protectedActor, saved, items, folderPath, gmName, magic,
+    const productionChange = !protectedActor ? production?.changes.get(row.profileId) : undefined;
+    actors.push({profileId:profile.id, sourceActorId:row.sourceActorId, profilePath:row.path, document, artwork, protectedActor, saved, items, folderPath, gmName, magic, productionChange,
       wasPlaceholder, approvedStart, replacedUnarmed});
   }
   const counted = new Set(dispositions.map(row=>row.sourceActionId));
   for (const row of attackIndex.rows) if (!counted.has(row.id)) dispositions.push({sourceActionId:row.id,
     profileId:row.profileId,sourceActorId:row.sourceActorId,name:row.name,status:"held",
     reason:"The bound profile is retired, quarantined or conflicts with an existing Actor identity."});
-  return {actors, issues, retired, dispositions};
+  return {actors, issues, retired, dispositions, production};
 }
 
 export async function installRc14Actors(plan, env, title) {
@@ -297,6 +315,7 @@ export async function installRc14Actors(plan, env, title) {
             "system.defense.ranged":document.system.defense.ranged
           });
         }
+        if (!upgrade && entry.productionChange) Object.assign(changes,rc14ProductionTotals(entry.productionChange,document,saved.system));
         if (stored !== rc14OwnerNpcPolicy) changes["flags."+ID+".gapRc14NpcPolicy"] = rc14OwnerNpcPolicy;
         if (saved.getFlag(ID,"gapStandardReference") !== document.flags[ID].gapStandardReference) {
           changes["flags."+ID+".gapStandardReference"] = document.flags[ID].gapStandardReference;
@@ -315,6 +334,13 @@ export async function installRc14Actors(plan, env, title) {
           if (item.rangePolicy && current.system.engagedProfile !== "heavy") {
             check();
             await current.update({"system.engagedProfile":"heavy"});
+          }
+          if (plan.production) {
+            const patch = rc14ProductionWeaponChanges(item,current);
+            if (Object.keys(patch).length) {
+              check();
+              await current.update(patch,{genesysEquipment:true});
+            }
           }
           if (item.sourceName) {
             const changes = {};

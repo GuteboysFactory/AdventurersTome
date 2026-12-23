@@ -3,6 +3,7 @@ import {applyRc14ManualClaim, knownStock} from "./gap-rc14-claims.mjs";
 import {previewGap, getGapAdventureSource} from "./gap-preview.mjs";
 import {rc14ArchiveAccess, rc14Archives, loadRc14Archive} from "./gap-rc14-archive.mjs";
 import {inspectRc14Coverage, rc14CastingDisposition} from "./gap-rc14-coverage.mjs";
+import {groupProduction} from "./gap-rc14-production.mjs";
 
 const ID = "adventurers-tome";
 const api = () => game.modules.get(ID).api;
@@ -13,7 +14,7 @@ const by = (rows, key) => new Map(rows.map(row => [row[key], row]));
 const content = row => JSON.stringify(row, null, 2);
 const groups = ["Encounters", "Areas", "Profiles", "GM maps", "Rewards", "Reveal", "Chapter plans", "Quests", "Objectives",
   "Clues", "Handouts", "Journals", "Locations", "Relationships", "Items", "Talents", "Tables", "Rules",
-  "Adventure content", "Magic and summons", "Manual rules", "Private indexes"];
+  "Adventure content", "Magic and summons", "Manual rules", "Additional profiles", "Private indexes"];
 const archiveGroups = {
   items:"Items", talents:"Talents", quests:"Quests", clues:"Clues", handouts:"Handouts",
   locations:"Locations", rules:"Rules", tables:"Tables", chapters:"Chapter plans"
@@ -57,11 +58,14 @@ export async function inspectRc14(archive) {
   const {manifest, json, paths} = archive;
   const release = manifest.rc14ReleaseContract, play = manifest.standardPlayContract;
   const indexPaths = Object.entries(release.privateIndexes);
-  if (indexPaths.length !== 51 || new Set(indexPaths.map(([,path]) => path)).size !== 51 ||
+  const production = manifest.packVersion === "0.9.9-rc14";
+  const indexCount = production ? 58 : 51;
+  const required = production ? ["standard-play-profile-projection-v2.1", "rc14-stable-claim-ledger-v1"] :
+    ["rc14-frozen-private-production-v1", "rc14-stable-claim-ledger-v1", "rc14-manual-route-and-protected-materialization-v1"];
+  if (indexPaths.length !== indexCount || new Set(indexPaths.map(([,path]) => path)).size !== indexCount ||
       !release.requirePreflightBeforeWorldWrite || release.legacyRawActorImportAllowed !== false ||
       !Array.isArray(manifest.requiresFeaturesForFullImport) ||
-      !["rc14-frozen-private-production-v1", "rc14-stable-claim-ledger-v1", "rc14-manual-route-and-protected-materialization-v1"]
-        .every(name => manifest.requiresFeaturesForFullImport.includes(name))) throw Error("Unsupported RC14 release manifest.");
+      !required.every(name => manifest.requiresFeaturesForFullImport.includes(name))) throw Error("Unsupported RC14 release manifest.");
   const found = new Set(paths);
   const known = new Map();
   for (const [name, path] of indexPaths) {
@@ -88,6 +92,24 @@ export async function inspectRc14(archive) {
   const encounterById = by(encounters, "id"), preparations = by(pick("encounter-preparation"), "sourceEncounterId");
   const aliases = by(pick("encounter-aliases"), "aliasEncounterId"), canonical = by(pick("canonical-encounters"), "canonicalEncounterId");
   const profilePreparation = by(pick("profile-preparation"), "profileId");
+  const productionCoverage = known.get("production-coverage");
+  const indexesByPath = new Map(indexPaths.map(([key,path])=>[path,known.get(key)]));
+  const variantsByActor = new Map();
+  const extraProfiles = [];
+  for (const variant of productionCoverage?.additionalProfiles ?? []) {
+    const data = indexesByPath.get(variant.path)?.records?.find(row=>row.id === variant.profileId) ??
+      knownProfiles.get(variant.profileId);
+    if (!data || !found.has(variant.path) || data.entryPath && data.entryPath !== variant.path || data.visibility !== "gm-private") {
+      throw Error("A production variant is missing or is not private.");
+    }
+    const entry = {id:variant.profileId,name:data.name ?? data.stageSource?.title ?? variant.mode,raw:data};
+    extraProfiles.push(entry);
+    const list = variantsByActor.get(variant.sourceActorId) ?? [];
+    list.push(entry);
+    variantsByActor.set(variant.sourceActorId,list);
+  }
+  const modeByProfile = groupProduction(known.get("production-modes")?.records ?? []);
+  const procedureByProfile = groupProduction(known.get("production-procedures")?.records ?? []);
   const profileActions = new Map();
   for (const action of pick("source-actions")) {
     const list = profileActions.get(action.profileId) ?? [];
@@ -110,6 +132,7 @@ export async function inspectRc14(archive) {
     if (alias.canonicalEncounterId && !encounterById.has(alias.canonicalEncounterId)) throw Error("An RC14 encounter alias has no destination.");
   }
   const rows = new Map(groups.map(key => [key, []]));
+  for (const row of extraProfiles) rows.get("Additional profiles").push({...row,group:"Additional profiles"});
   const surfacedPaths = new Set([manifest.entry, play.bindingIndex, release.gmMapJournalIndex,
     play.revealIndex, manifest.relationshipIndex, manifest.sourceChangesIndex, ...indexPaths.map(([,path]) => path)]);
   function add(group, row) { rows.get(group).push({...row, group}); }
@@ -140,7 +163,8 @@ export async function inspectRc14(archive) {
     });
     add("Profiles", {id: row.profileId, name: profile.name ?? profile.title ?? "Private NPC",
       chapter: row.profileMode, raw: profile, extra: preparation, sourceActorId: row.sourceActorId, actions:profileActions.get(row.profileId) ?? [],
-      stages,
+      stages,modes:modeByProfile.get(profile.id) ?? [],procedures:procedureByProfile.get(profile.id) ?? [],
+      variants:(variantsByActor.get(row.sourceActorId) ?? []).filter(variant=>!stages.some(stage=>stage.id===variant.id)),
       talents: (assignments.get(row.sourceActorId) ?? []).map(assignment => ({id:assignment.talentId,
         name:contentById.get(assignment.talentId)?.name ?? contentById.get(assignment.talentId)?.title ?? assignment.talentId,
         rank:assignment.rank}))});
@@ -177,6 +201,12 @@ export async function inspectRc14(archive) {
     for (const row of pick(label)) add("Magic and summons", {id: row.id, name: row.sourceName ?? row.name ?? row.title ?? row.spellName ?? row.id,
       sourceIndex:label, chapter:label.replaceAll("-", " "), raw:row});
   }
+  const productionSpells = known.get("production-spellbook")?.records ?? [];
+  const existingMagic = new Set(rows.get("Magic and summons").map(row=>row.id));
+  for (const row of productionSpells) if (!existingMagic.has(row.id)) {
+    add("Magic and summons", {id:row.id,name:row.recipe.name,sourceIndex:"production-spellbook",chapter:"Genesys spellbook",raw:row});
+  }
+  const publishedSpellIds = new Set(productionSpells.map(row=>row.id));
   for (const label of ["manual-damage-rules", "creature-manual-procedures", "item-use", "hazards"]) {
     for (const row of pick(label)) add("Manual rules", {id: row.id, name: row.name ?? row.title ?? row.id,
       chapter: label.replaceAll("-", " "), raw: row});
@@ -203,7 +233,7 @@ export async function inspectRc14(archive) {
     links.push(row);
     magicByProfile.set(row.raw.profileId, links);
   }
-  return {archive, chapters, rows, lookups, profilesByActor, storyByEncounter, magicByProfile, revealBySubject, coverage,
+  return {archive, chapters, rows, lookups, profilesByActor, storyByEncounter, magicByProfile, revealBySubject, coverage,publishedSpellIds,
     encounterCount:encounters.length, areaCount:areas.length, mapCount:maps.records.length,
     profileCount:profiles.records.length, rewardCount:rewards.length};
 }
@@ -228,7 +258,7 @@ export async function loadRc14GmProfile(actorId) {
         const bindings = (await archive.json(archive.manifest.standardPlayContract.bindingIndex)).records;
         const lookup = new Map();
         for (const row of bindings) {
-          if (row.profileMode !== "Protected" || row.identityConflictQuarantine) continue;
+          if (row.identityConflictQuarantine || row.profileMode !== "Protected" && !row.path.startsWith("private-profiles/")) continue;
           lookup.set(await rc14ActorId(entry.packId, row.sourceActorId, digest), row);
         }
         assertPrivate();
@@ -441,7 +471,9 @@ export async function openRc14Workspace(id) {
       if (row.group === "Manual rules") append("p", "Follow the GM procedure during play.");
       if (row.group === "Magic and summons") {
         const card = row.raw;
-        if (row.sourceIndex === "casting") append("p", rc14CastingDisposition(card).reason);
+        if (row.sourceIndex === "production-spellbook" || model.publishedSpellIds.has(row.id)) {
+          append("p","Imported into the Genesys spellbook for eligible Standard Actors. See the import receipt for its installed status.");
+        } else if (row.sourceIndex === "casting") append("p", rc14CastingDisposition(card).reason);
         if (row.sourceIndex === "manual-magic") append("p", card.manualUseAllowed ? "Use the reviewed GM procedure." : "Retained for reference without approval for use.");
         if (card.activeAlternativeId) detail.append(link("Magic and summons", card.activeAlternativeId, "Open reviewed alternative"));
         if (card.profileId) detail.append(link("Profiles", card.profileId, "Open caster profile"));
@@ -536,6 +568,25 @@ export async function openRc14Workspace(id) {
                 ...mechanic.qualities.map(({id,rank})=>id+" "+rank)].join(" · ")
               : action.status);
             sourceActions.append(reference);
+          }
+        }
+        for (const [label, entries] of [
+          ["GM procedures", row.procedures], ["Conditional weapon modes and their required resource", row.modes],
+          ["Other conditional profiles", row.variants]
+        ]) {
+          if (!entries.length) continue;
+          const section = append("details","");
+          const heading = document.createElement("summary");
+          heading.textContent = label;
+          section.append(heading);
+          for (const entry of entries) {
+            const reference = document.createElement("details");
+            const title = document.createElement("summary");
+            title.textContent = entry.name;
+            const text = document.createElement("pre");
+            text.textContent = content(entry.raw ?? entry);
+            reference.append(title,text);
+            section.append(reference);
           }
         }
       }

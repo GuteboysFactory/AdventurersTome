@@ -49,16 +49,30 @@ export function inspectRc14Coverage({archive, rows, known, chapters, assets, loc
     ["npcRelationships", "Tome", rows.get("Relationships").length],
     ["allImageAssetsIndexed", "Asset index", assets.length],
     ["revealDefinitions", "Tome", rows.get("Reveal").length],
-    ["actorAttackItems", "Attack projections", evidence.attackBindings],
+    ...(known.has("production-coverage")
+      ? [["playAttackProjections", "Production profiles", known.get("production-coverage").records.reduce((n,row)=>n+row.attacks.length,0)],
+        ["spellbookRecipes", "Production spellbook", known.get("production-spellbook").records.length]]
+      : [["actorAttackItems", "Attack projections", evidence.attackBindings]]),
     ["characterProfiles", "Tome", evidence.characterProfiles],
     ["rc14ApprovedExactCastingCards", "GM staging", known.get("casting").records.filter(row => row.designApproved).length],
     ["rc14ManualMagicAlternatives", "Tome", known.get("manual-magic").records.filter(row => row.manualUseAllowed === true).length],
     ["rc14ControlledSummonRoutes", "Tome", known.get("controlled-summon-routes").records.length]
   ].map(([category, destination, found]) => ({category, destination, expected:declared[category], found}));
   const checks = entries.map(row => ({...row, matches:row.expected === row.found}));
+  const casting = known.get("casting").records.map(card => ({id:card.id, profileId:card.profileId, actorSourceId:card.sourceActorId,
+    sourceName:card.sourceName, ...(card.recipe?.manualEnergy && {manualEnergy:card.recipe.manualEnergy}), ...rc14CastingDisposition(card)}));
+  const productionBook = known.get("production-spellbook");
+  if (productionBook) {
+    const audit = known.get("production-magic-audit").records;
+    const byId = new Map(casting.map(row=>[row.id,row]));
+    for (const spell of productionBook.records) byId.set(spell.id,{...byId.get(spell.id),id:spell.id,
+      profileId:spell.profileId,sourceName:spell.recipe.name,status:"native-candidate"});
+    for (const row of audit) if (!byId.has(row.id)) byId.set(row.id,{id:row.id,profileId:row.profileId,sourceName:row.name,
+      status:row.route === "engine-limit" ? "needs-genesys" : "manual",reason:row.reason});
+    casting.splice(0,casting.length,...byId.values());
+  }
   const records = {
-    casting:known.get("casting").records.map(card => ({id:card.id, profileId:card.profileId, actorSourceId:card.sourceActorId,
-      sourceName:card.sourceName, ...(card.recipe?.manualEnergy && {manualEnergy:card.recipe.manualEnergy}), ...rc14CastingDisposition(card)})),
+    casting,
     skillChanges:known.get("casting-skill-patches").records.map(row => ({id:row.id, profileId:row.profileId,
       skillId:row.actualStagingSkill?.id, reviewedRank:row.actualStagingSkill?.rank,
       status:row.profileMode === "Standard" ? "native-candidate" : "private",
@@ -76,6 +90,18 @@ export function inspectRc14Coverage({archive, rows, known, chapters, assets, loc
     rewards:classification("manual", "The GM can reconcile or award the reward in Tome. Import does not distribute treasure.", known.get("reward-claim-ledger").records),
     summonRoutes:classification("manual", "Use the reviewed controlled summon procedure. No automatic creation or placement is approved.", known.get("controlled-summon-routes").records)
   };
+  if (productionBook) {
+    records.attackModes = known.get("production-modes").records.map(({id,profileId,linkedItemId,resourceRef})=>({
+      id,profileId,linkedItemId,resourceRef,status:"manual",
+      reason:"Use the conditional mode with its existing weapon or resource. No second weapon is granted."
+    }));
+    records.abilityProcedures = known.get("production-procedures").records.map(({id,profileId,kind})=>({
+      id,profileId,kind,status:"private-reference"
+    }));
+    records.additionalProfiles = known.get("production-coverage").additionalProfiles.map(({profileId,mode})=>({
+      id:profileId,mode,status:"private-reference",reason:"The profile is available to the GM separately from the active roster."
+    }));
+  }
   const issues = checks.filter(row => !row.matches).map(row =>
     `${row.category}: the manifest declares ${row.expected}, Tome found ${row.found} in the indicated destination.`);
   if (paths.length !== manifest.fileCount) issues.push("The archive entry count differs from the manifest.");
@@ -101,13 +127,15 @@ export function completeRc14Coverage(coverage, actorReport, vaultReport, actorPl
       token:installed && artwork.token ? actor.prototypeToken?.texture?.src || null : null};
   });
   const spellResults = new Map((actorReport.magic ?? []).map(row => [row.id,row]));
+  const byProfile = new Map(actors.map(row => [row.profileId,row]));
   const casting = coverage.records.casting?.map(row => {
     if (row.status !== "native-candidate") return row;
+    if (byProfile.get(row.profileId)?.status === "protected") return {...row,status:"private",
+      reason:"The GM kept this Actor protected. The recipe remains in the private archive."};
     const outcome = spellResults.get(row.id);
     if (outcome && outcome.status !== "blocked") return {...row, ...outcome, status:"native", reason:undefined};
     return {...row,...outcome,status:"not-imported",reason:outcome?.reason ?? "No installed Actor matches this spell."};
   }) ?? [];
-  const byProfile = new Map(actors.map(row => [row.profileId,row]));
   const skillChanges = coverage.records.skillChanges?.map(row => {
     if (row.status !== "native-candidate") return row;
     const actorId = byProfile.get(row.profileId)?.actorId;

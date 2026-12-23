@@ -11,6 +11,7 @@ export const attackPolicy = "per-genesys-rc14-standard-attacks-v2";
 
 export async function readRc14AttackActions(archive) {
   const index = await archive.json(archive.manifest.rc14ReleaseContract.privateIndexes["source-actions"]);
+  if (archive.manifest.packVersion === "0.9.9-rc14") return {rows:[],grouped:new Map()};
   const rows = index.records.filter(row => row.status === numericStatus);
   if (rows.length !== 331 || new Set(rows.map(row => row.id)).size !== rows.length ||
     !rows.every(row => row.genesysReview02?.decision === "approved" && row.autoImport === false && row.executionApproved === false)) {

@@ -1,3 +1,5 @@
+import {groupProduction} from "./gap-rc14-production.mjs";
+
 const SID = "genesys-vtt";
 const rulesKey = "flags.genesys-vtt.rulesProfile";
 const bookKey = "flags.genesys-vtt.spells26";
@@ -11,6 +13,24 @@ export function isRc14StandardSpell(card) {
 
 export async function readRc14Magic(archive, digest) {
   const indexes = archive.manifest.rc14ReleaseContract.privateIndexes;
+  if (archive.manifest.packVersion === "0.9.9-rc14") {
+    const [book,audit] = await Promise.all([archive.json(indexes["production-spellbook"]),archive.json(indexes["production-magic-audit"])]);
+    if ([book,audit].some(row => row.visibility !== "gm-private" || row.defaultVisible !== false)) throw Error("The production spell indexes must stay private.");
+    const allowed = new Map(audit.records.filter(row => row.route === "spellbook").map(row => [row.id,row.profileId]));
+    const seen = new Set();
+    const rows = [];
+    for (const row of book.records) {
+      const {id,name,skillId,actionId,implementId,firstEffectId,effects} = row.recipe;
+      if (id !== row.id || seen.has(id) || allowed.get(id) !== row.profileId || effects?.acid || row.recipe.manualEnergy ||
+          ![name,skillId,actionId].every(value=>typeof value==="string" && value.trim()) ||
+          !effects || typeof effects !== "object" || Array.isArray(effects)) throw Error("An RC14 production spell is invalid.");
+      seen.add(id);
+      const stable = (await digest(new TextEncoder().encode(JSON.stringify([archive.manifest.id,id,"spell"])))).slice(0,24);
+      rows.push({profileId:row.profileId,card:{id},spell:{id:"gap-"+stable,name,skillId,actionId,implementId,firstEffectId,effects,source:"GAP"}});
+    }
+    if (seen.size !== allowed.size) throw Error("The RC14 spellbook and routing audit do not match.");
+    return {byProfile:groupProduction(rows),production:true};
+  }
   const [casting, patches] = await Promise.all([
     archive.json(indexes.casting), archive.json(indexes["casting-skill-patches"])
   ]);
@@ -27,6 +47,15 @@ export async function readRc14Magic(archive, digest) {
 
 export function bindRc14Magic(magic, profile, sourceActorId) {
   const cards = magic.byProfile.get(profile.id);
+  if (magic.production) {
+    const source = new Map(profile.spellRecipes.map(row=>[row.id,row]));
+    if (source.size !== (cards?.length ?? 0) || cards?.some(({card,spell})=>{
+      const row = source.get(card.id);
+      return !row || ["name","skillId","actionId","implementId","firstEffectId"].some(key=>row[key] !== spell[key]) ||
+        JSON.stringify(row.effects) !== JSON.stringify(spell.effects);
+    })) throw Error("The RC14 production spellbook does not match the bound profile.");
+    return cards?.length ? {cards,role:profile.genesysRole,type:profile.documentType,production:true} : null;
+  }
   if (!cards?.length) return null;
   if (cards.some(({card}) => card.sourceActorId !== sourceActorId || card.role !== profile.genesysRole)) {
     throw Error("A Standard magic recipe does not match the bound Actor and role.");
@@ -43,14 +72,16 @@ export function bindRc14Magic(magic, profile, sourceActorId) {
 }
 
 export function projectRc14Magic(binding, document, live, prepare) {
-  const {cards, skill, role, type} = binding;
+  const {cards, skill, role, type, production} = binding;
   const actor = live ?? document;
   const flag = (scope,key) => actor.getFlag?.(scope,key) ?? actor.flags?.[scope]?.[key];
   const outcomes = [];
   const record = (card, spell, status, reason) => outcomes.push({
     id:card.id, spellId:spell.id, actorId:document._id, status, ...(reason && {reason})
   });
-  if (actor.type !== type || actor.system.role !== role || typeof prepare !== "function") {
+  // Previous upgrades populated the mechanics on an NPC shell. Foundry keeps its original document type.
+  const legacyNpc = production && live?.type === "npc" && type === "monster" && flag("adventurers-tome","gapProtectedNpc") === false;
+  if ((!legacyNpc && actor.type !== type) || actor.system.role !== role || typeof prepare !== "function") {
     const reason = typeof prepare !== "function" ? "Genesys magic preparation is unavailable." : "The live Actor uses a different type or role.";
     for (const {card,spell} of cards) record(card,spell,"blocked",reason);
     return {changes:{},outcomes};
@@ -75,12 +106,12 @@ export function projectRc14Magic(binding, document, live, prepare) {
   if (!Array.isArray(spells)) throw Error("The existing Genesys spellbook is not an array.");
   const next = [...spells];
   const projected = {
-    id:document._id, uuid:actor.uuid ?? "Actor." + document._id, name:actor.name, type, isOwner:true,
+    id:document._id, uuid:actor.uuid ?? "Actor." + document._id, name:actor.name, type:actor.type, isOwner:true,
     system:{...actor.system, skills}, items:actor.items,
     getFlag:(scope,key) => scope === SID && key === "rulesProfile" ? rulesProfile : flag(scope,key)
   };
   for (const {card,spell} of cards) {
-    const sameId = next.find(row => row?.id === spell.id);
+    const sameId = next.find(row => row?.id === spell.id || row?.id === card.id);
     const existing = sameId ?? next.find(row => row?.name?.trim().toLowerCase() === spell.name.trim().toLowerCase());
     if (existing && !sameId && (existing.skillId !== spell.skillId || existing.actionId !== spell.actionId ||
         JSON.stringify(existing.effects ?? {}) !== JSON.stringify(spell.effects))) {

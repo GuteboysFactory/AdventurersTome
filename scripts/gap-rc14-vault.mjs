@@ -32,7 +32,7 @@ export async function planRc14Vault(archive, actorPlan, digest) {
     if (source && source.id !== sourceActorId) throw Error("The RC14 Vault source does not match its Actor.");
     const talentNotes = source ? await gapTalentReferenceNotes(planGapTalents(source,
       {definitions:definitionMap,assignments:groupedTalents}).references.filter(row => row.assignmentId),digest) : [];
-    const attackNotes = playProfile.profileMode === "Protected" ? await Promise.all(playProfile.attacks.map(async row => {
+    const attackNotes = (entry.protectedActor || playProfile.profileMode === "Protected") ? await Promise.all(playProfile.attacks.map(async row => {
       const sourceId = attacksByHandle.get(row.id) ?? row.id;
       const profile = {skill:row.skillId, damage:row.damage, critical:row.criticalRating, range:row.range, qualities:row.qualities};
       const hash = await digest(encode([sourceId,"private-attack"]));
