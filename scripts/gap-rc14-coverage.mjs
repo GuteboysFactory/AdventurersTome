@@ -1,11 +1,13 @@
+import {isRc14StandardSpell} from "./gap-rc14-magic.mjs";
+
 const classification = (status, reason, records) => records.map(({id}) => ({id, status, reason}));
 
 export function rc14CastingDisposition(card) {
-  if (card.disposition === "approved-design-manual-acid-precommit-only") return {
+  if (card.recipe?.manualEnergy === "acid" || card.disposition === "approved-design-manual-acid-precommit-only") return {
     status:"needs-genesys", reason:"The reviewed recipe requires an Acid check before committing the roll. Keep the written procedure until then."
   };
-  if (card.disposition === "approved-design-standard-gm-staging-runtime-pending") return {
-    status:"needs-genesys", reason:"The exact design is approved for GM staging. Executable presets require a runtime approval and enforcement of the source cadence."
+  if (isRc14StandardSpell(card)) return {
+    status:"native-candidate", reason:"Tome installs the recipe in the Genesys spellbook after validation against the bound Actor."
   };
   if (card.disposition === "approved-design-protected-private-disabled-runtime-pending") return {
     status:"needs-genesys", reason:"The reviewed recipe needs a runtime-approved route that keeps the source recipe private."
@@ -56,8 +58,11 @@ export function inspectRc14Coverage({archive, rows, known, chapters, assets, loc
   const checks = entries.map(row => ({...row, matches:row.expected === row.found}));
   const records = {
     casting:known.get("casting").records.map(card => ({id:card.id, profileId:card.profileId, actorSourceId:card.sourceActorId,
-      sourceName:card.sourceName, ...rc14CastingDisposition(card)})),
-    skillChanges:classification("manual", "Approval is limited to staging on the verified source variant. Live skill ranks are preserved.", known.get("casting-skill-patches").records),
+      sourceName:card.sourceName, ...(card.recipe?.manualEnergy && {manualEnergy:card.recipe.manualEnergy}), ...rc14CastingDisposition(card)})),
+    skillChanges:known.get("casting-skill-patches").records.map(row => ({id:row.id, profileId:row.profileId,
+      skillId:row.actualStagingSkill?.id, reviewedRank:row.actualStagingSkill?.rank,
+      status:row.profileMode === "Standard" ? "native-candidate" : "private",
+      reason:"An existing positive rank is preserved."})),
     magicAlternatives:known.get("manual-magic").records.map(row => ({id:row.id, profileId:row.profileId,
       status:row.manualUseAllowed ? "manual" : "reference-only",
       reason:row.manualUseAllowed ? "Use the approved GM procedure." : "This alternative is retained as a reference without approval for use."})),
@@ -95,12 +100,29 @@ export function completeRc14Coverage(coverage, actorReport, vaultReport, actorPl
       portrait:installed && artwork.portrait ? actor.img || null : null,
       token:installed && artwork.token ? actor.prototypeToken?.texture?.src || null : null};
   });
+  const spellResults = new Map((actorReport.magic ?? []).map(row => [row.id,row]));
+  const casting = coverage.records.casting?.map(row => {
+    if (row.status !== "native-candidate") return row;
+    const outcome = spellResults.get(row.id);
+    if (outcome && outcome.status !== "blocked") return {...row, ...outcome, status:"native", reason:undefined};
+    return {...row,...outcome,status:"not-imported",reason:outcome?.reason ?? "No installed Actor matches this spell."};
+  }) ?? [];
+  const byProfile = new Map(actors.map(row => [row.profileId,row]));
+  const skillChanges = coverage.records.skillChanges?.map(row => {
+    if (row.status !== "native-candidate") return row;
+    const actorId = byProfile.get(row.profileId)?.actorId;
+    const rank = actorId ? getActor(actorId)?.system?.skills?.find(skill => skill.id === row.skillId)?.rank : undefined;
+    return {...row, rank, status:rank > 0 ? "native" : "not-imported",
+      reason:rank > 0 ? row.reason : "The reviewed skill rank is absent from the installed Actor."};
+  }) ?? [];
   return {
     ...coverage,
     native:{standardActors:actors.filter(row => row.status === "native").length, itemsAdded:actorReport.items,
-      attacks:actorReport.attackInventory?.records.filter(row => ["created","reused"].includes(row.status)).length ?? 0},
+      attacks:actorReport.attackInventory?.records.filter(row => ["created","reused"].includes(row.status)).length ?? 0,
+      spells:casting.filter(row => row.status === "native").length},
+    spellsNotImported:casting.filter(row => row.status === "not-imported").length,
     protectedActors:actorReport.protected, retiredProfiles:actorReport.retired,
-    records:{...coverage.records, actors, attacks:actorReport.attackInventory?.records ?? []},
+    records:{...coverage.records, actors, casting, skillChanges, attacks:actorReport.attackInventory?.records ?? []},
     privateVault:{actors:vaultReport.actors, notes:vaultReport.notes},
     issues:[...coverage.issues, ...actorReport.issues.map(row => `${row.name}: ${row.reason}`), ...vaultReport.issues,
       ...(referenceIssue ? [referenceIssue] : [])]

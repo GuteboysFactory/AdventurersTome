@@ -1,4 +1,5 @@
 import {attackPolicy,readRc14AttackActions,reconcileRc14ProfileAttacks} from "./gap-rc14-attacks.mjs";
+import {applyRc14MagicToActor, bindRc14Magic, projectRc14Magic, readRc14Magic} from "./gap-rc14-magic.mjs";
 
 const ID = "adventurers-tome";
 const SID = "genesys-vtt";
@@ -88,10 +89,11 @@ export function standardActorData(profile, {noncombat = false, declassifyBase = 
 
 export async function planRc14Actors(archive, reference, env, protectedProfiles = new Set()) {
   const {manifest, json} = archive, contract = manifest.standardPlayContract;
-  const [bindings, preparations, media, attackBindings, sourceIdentity, starting, inventory, attackIndex] = await Promise.all([
+  const [bindings, preparations, media, attackBindings, sourceIdentity, starting, inventory, attackIndex, magicIndex] = await Promise.all([
     json(contract.bindingIndex), json(manifest.rc14ReleaseContract.privateIndexes["profile-preparation"]),
     json(contract.mediaBindingIndex), json(contract.itemBindingIndex), json(manifest.sourceIdentityIndex),
-    json(manifest.rc14ReleaseContract.privateIndexes["starting-components"]), json(manifest.assetInventory),readRc14AttackActions(archive)
+    json(manifest.rc14ReleaseContract.privateIndexes["starting-components"]), json(manifest.assetInventory),readRc14AttackActions(archive),
+    readRc14Magic(archive, env.digest)
   ]);
   const preparationById = new Map(preparations.records.map(row => [row.profileId, row]));
   const mediaById = new Map(media.records.map(row => [row.id, row]));
@@ -189,7 +191,8 @@ export async function planRc14Actors(archive, reference, env, protectedProfiles 
       folderPath = knownFolders.has(declared) ? declared : data.type === "monster" ? "Monsters/" + role : role;
     }
     const gmName = protectedActor && typeof profile.name === "string" ? profile.name.trim() : "";
-    actors.push({profileId:profile.id, sourceActorId:row.sourceActorId, profilePath:row.path, document, artwork, protectedActor, saved, items, folderPath, gmName,
+    const magic = !protectedActor && !noncombat ? bindRc14Magic(magicIndex,profile,row.sourceActorId) : null;
+    actors.push({profileId:profile.id, sourceActorId:row.sourceActorId, profilePath:row.path, document, artwork, protectedActor, saved, items, folderPath, gmName, magic,
       wasPlaceholder, approvedStart, replacedUnarmed});
   }
   const counted = new Set(dispositions.map(row=>row.sourceActionId));
@@ -215,6 +218,14 @@ export async function installRc14Actors(plan, env, title) {
   }
   const report = {created:0, reused:0, upgraded:0, moved:0, items:0, protected:0, retired:plan.retired, issues:[...plan.issues]};
   const pending = [], resolvedItems = new Map(), createdItems = new Set();
+  const spellOutcomes = new Map();
+  function recordSpells(outcomes, actor) {
+    const spells = actor.getFlag(SID,"spells26") ?? [];
+    for (const row of outcomes) {
+      spellOutcomes.set(row.id, row.status === "blocked" || spells.some(spell => spell?.id === row.spellId)
+        ? row : {...row,status:"blocked",reason:"The spell identity could not be verified after writing."});
+    }
+  }
   const localItem = (actor,item) => actor.items.get(item._id) ?? actor.items.find(current =>
     current.type === item.type && (item.legacySourceId && current.getFlag(ID,"gapAttackId") === item.legacySourceId ||
       (current.name === item.name || current.name === item.sourceName) &&
@@ -236,6 +247,7 @@ export async function installRc14Actors(plan, env, title) {
         for (const item of row.document.items) if (candidate.items.get(item._id)) {
           resolvedItems.set(item._id,item._id); createdItems.add(item._id);
         }
+        if (row.magic) recordSpells(row.magic,candidate);
         report.created++;
         if (row.protectedActor) report.protected++;
       } catch (error) {
@@ -337,13 +349,26 @@ export async function installRc14Actors(plan, env, title) {
           check();
           await saved.deleteEmbeddedDocuments("Item",[existing.id]);
         }
+        if (entry.magic) {
+          const magic = projectRc14Magic(entry.magic,document,saved,env.prepareMagic);
+          if (Object.keys(magic.changes).length) {
+            check();
+            await saved.update(magic.changes);
+          }
+          recordSpells(magic.outcomes,saved);
+        }
         report.reused++;
         if (entry.protectedActor) report.protected++;
       } else {
         const fresh = {...document, folder, ...(config.portrait && {img:config.portrait}),
           ...(config.token && {prototypeToken:{texture:{src:config.token}}})};
+        const magic = entry.magic ? projectRc14Magic(entry.magic,fresh,null,env.prepareMagic) : null;
+        if (magic) {
+          applyRc14MagicToActor(fresh,magic.changes);
+          env.validateActor(fresh);
+        }
         check();
-        pending.push({document:fresh, protectedActor:entry.protectedActor});
+        pending.push({document:fresh, protectedActor:entry.protectedActor, magic:magic?.outcomes});
         if (pending.length >= 8) await flush();
       }
     } catch (error) {
@@ -352,6 +377,9 @@ export async function installRc14Actors(plan, env, title) {
     }
   }
   await flush();
+  report.magic = plan.actors.flatMap(({document,magic}) => (magic?.cards ?? []).map(({card,spell}) =>
+    spellOutcomes.get(card.id) ?? {id:card.id, spellId:spell.id, actorId:document._id, status:"blocked",
+      reason:"The Actor write did not complete."}));
   report.attackInventory = {policy:attackPolicy,records:plan.dispositions.map(({plannedItemId,...row})=>{
     if (!plannedItemId) return row;
     const itemId = resolvedItems.get(plannedItemId);

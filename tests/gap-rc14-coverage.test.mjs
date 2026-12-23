@@ -3,15 +3,16 @@ import test from "node:test";
 import {completeRc14Coverage, rc14CastingDisposition} from "../scripts/gap-rc14-coverage.mjs";
 import {rc14RevealText} from "../scripts/gap-rc14-workspace.mjs";
 
-test("RC14 distinguishes GM staging, protected magic and the Acid pre-commit route", () => {
+test("RC14 distinguishes Standard spells, protected magic and the Acid pre-commit route", () => {
   const stages = [
-    ["approved-design-standard-gm-staging-runtime-pending", "needs-genesys", /source cadence/],
+    ["approved-design-standard-gm-staging-runtime-pending", "native-candidate", /Genesys spellbook/],
     ["approved-design-protected-private-disabled-runtime-pending", "needs-genesys", /private/],
     ["approved-design-manual-acid-precommit-only", "needs-genesys", /Acid/],
     ["disabled-summon-definition-missing", "manual", /controlled summon/]
   ];
   for (const [disposition, status, reason] of stages) {
-    const outcome = rc14CastingDisposition({disposition, designApproved:true});
+    const outcome = rc14CastingDisposition({disposition, designApproved:true, ownerApproved:true,
+      profileMode:"Standard", recipe:{input:{}}});
     assert.equal(outcome.status,status);
     assert.match(outcome.reason,reason);
   }
@@ -45,7 +46,7 @@ test("RC14 counts verified native documents and preserves held actions in the re
     img:"portrait.webp", prototypeToken:{texture:{src:"token.webp"}},
     getFlag:(scope,key)=>key === identity ? flagFor(id) : id === "protected"
   }, "");
-  assert.deepEqual(result.native,{standardActors:1,itemsAdded:1,attacks:1});
+  assert.deepEqual(result.native,{standardActors:1,itemsAdded:1,attacks:1,spells:0});
   assert.deepEqual(result.records.actors.map(row=>row.status),["native","protected","not-imported","not-imported"]);
   assert.equal(result.records.actors[2].portrait,null);
   assert.equal(result.records.attacks[1].reason,"Unbound");

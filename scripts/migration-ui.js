@@ -398,6 +398,8 @@ import './migration-portraits.js';
         });
       }
       return {canWrite, digest, repairPrivateAttacks,
+        prepareMagic:typeof game.genesysMagic?.prepare === "function"
+          ? (actor, spell) => game.genesysMagic.prepare(actor, spell) : undefined,
         prepareGapReferenceImages: async (bindings, selected) => {
           const {getGapAdventureSource} = await import("./gap-preview.mjs");
           const {prepareRc14ProjectionImages} = await import("./gap-rc14-workspace.mjs");
