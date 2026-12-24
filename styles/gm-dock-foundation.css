@@ -1,7 +1,7 @@
 #adventurers-tome-gm-dock.at-gm-dock{position:fixed;z-index:110;width:max-content;max-width:calc(100vw - 16px);color:#eee6d5;font-family:var(--font-primary,"Signika",sans-serif);filter:drop-shadow(0 8px 18px rgb(0 0 0 / 42%))}
 .at-gmd-bar{min-height:42px;display:flex;align-items:stretch;gap:2px;padding:4px;border:1px solid rgb(197 160 96 / 58%);border-radius:10px;background:linear-gradient(180deg,rgb(35 31 27 / 97%),rgb(20 18 17 / 97%));box-shadow:inset 0 1px 0 rgb(255 255 255 / 5%),0 0 0 1px rgb(0 0 0 / 45%);backdrop-filter:blur(12px)}
 .at-gm-dock button{border:0;color:inherit;background:transparent;box-shadow:none;min-width:34px;min-height:34px;margin:0;padding:0 8px}
-.at-gm-dock button:hover:not(:disabled),.at-gm-dock button:focus-visible:not(:disabled){color:#f3d69d;background:rgb(197 160 96 / 12%);box-shadow:inset 0 0 0 1px rgb(197 160 96 / 25%);outline:none}
+.at-gm-dock button:hover:not(:disabled),.at-gm-dock button:focus-visible:not(:disabled),.at-gm-dock button[aria-pressed="true"]{color:#f3d69d;background:rgb(197 160 96 / 12%);box-shadow:inset 0 0 0 1px rgb(197 160 96 / 25%);outline:none}
 .at-gm-dock button:disabled{opacity:.38;cursor:default}
 .at-gmd-grip{cursor:grab;color:#9f8e72}.at-gm-dock.is-dragging .at-gmd-grip{cursor:grabbing;color:#e1bd78}
 .at-gmd-context{display:flex;align-items:center;gap:8px;max-width:255px;text-align:left;border-radius:7px}.at-gmd-context>i{color:#c5a060}
@@ -62,7 +62,7 @@
   background-image:var(--at-gmd-theme-button-image,none);
   color:var(--at-gmd-theme-text,#ffe2a5);
 }
-.at-gmd-genesys .at-gmd-bar button:is(:hover,:focus-visible):not(:disabled) {
+.at-gmd-genesys .at-gmd-bar button:is(:hover,:focus-visible,[aria-pressed="true"]):not(:disabled) {
   border-color:currentColor;
   filter:brightness(1.18);
   box-shadow:none;

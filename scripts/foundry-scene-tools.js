@@ -253,7 +253,6 @@ function sceneRows(){
 }
 
 const FAVORITES='sceneNavigationFavorites';
-const DOCK_PROVIDER='adventurers-tome-scenes';
 const NAV_OPTIONS='sceneNavigationOptions';
 const NAV_DEFAULTS=Object.freeze({
   folders:'everyone',previous:'everyone',repeatActive:true,gmRealNames:true,
@@ -261,7 +260,6 @@ const NAV_DEFAULTS=Object.freeze({
   directoryIndicators:false,quickNavigation:false,directoryArtwork:false,directoryDensity:'normal'
 });
 let scenePanel,viewedSceneId,previousSceneId;
-let sceneDockHost;
 let favoriteWrite=Promise.resolve();
 
 function sceneName(scene,options=sceneOptions()){
@@ -511,7 +509,7 @@ async function openScenePanel(){
     return;
   }
   const app=new (dialog())({window:{title:'Scenes',resizable:true},position:{width:540},classes:['at-scene-panel'],modal:false,
-    content:`<section data-tome-scene-panel><div class="at-scene-panel-controls"><label>Find a scene<input type="search" placeholder="Scene name…"></label>
+    content:`<section data-tome-scene-panel><div class="at-scene-panel-controls"><label>Find a scene<input type="search" placeholder="Scene name…" autofocus></label>
       <button type="button" data-scene-back>Previous scene</button>
       ${game.user.isGM?'<button type="button" data-scene-settings><i class="fa-solid fa-gear" aria-hidden="true"></i> Settings…</button>':''}</div>
       ${sceneImportControls()}<p data-scene-status></p><p data-scene-combat hidden>Scene list hidden during active combat.</p><div data-scene-list></div>
@@ -549,31 +547,16 @@ async function openScenePanel(){
       }else void use(command,id);
     };
     refreshScenePanel();
-    root.querySelector('input[type="search"]').focus();
   });
   app.addEventListener('close',()=>{
     clearTimeout(pendingView);
     if(scenePanel===app)scenePanel=null;
   });
-  try{await app.render({force:true});}
-  catch(error){if(scenePanel===app)scenePanel=null;throw error;}
-}
-
-function registerSceneDockProvider(){
-  const host=globalThis.GuteboysFactory?.gmDockHost;
-  if(!game.user?.isGM||host?.contract!=='gbf-gm-dock-host'||typeof host.registerProvider!=='function')return;
-  if(sceneDockHost===host&&host.hasProvider?.(DOCK_PROVIDER)!==false)return;
   try{
-    if(sceneDockHost!==host)sceneDockHost?.unregisterProvider?.(DOCK_PROVIDER);
-    host.registerProvider({
-      id:DOCK_PROVIDER,label:'Scenes',icon:'fa-solid fa-map',visible:()=>game.user?.isGM===true,
-      menu:()=>({title:'Scenes',items:[{id:'open',label:'Open scene navigation',icon:'fa-solid fa-map',onClick:openScenePanel}]})
-    });
-    sceneDockHost=host;
-  }catch(error){
-    sceneDockHost=null;
-    console.warn('Adventurer’s Tome | Could not add Scenes to the hosted GM Dock.',error);
+    await app.render({force:true});
+    app.element?.querySelector('input[type="search"]')?.focus();
   }
+  catch(error){if(scenePanel===app)scenePanel=null;throw error;}
 }
 
 function sceneAccessMode(scene,id){
@@ -582,103 +565,15 @@ function sceneAccessMode(scene,id){
   return Number(level)>=1?'show':'hide';
 }
 
-let sceneNavControls;
-
-function refreshSceneNavControls(){
-  if(!game.user?.isGM)return;
-  sceneNavControls??=mountSceneNavControls();
-  const compact=game.settings.get(ID,'compactSceneNavigation');
-  sceneNavControls.toggle.textContent=compact?'Standard scenes':'Compact scenes';
-  sceneNavControls.toggle.setAttribute('aria-pressed',String(compact));
-  sceneNavControls.position();
-}
-
-function mountSceneNavControls(){
-  const key='sceneNavPosition';
-  const bar=document.createElement('div');
-  bar.dataset.tomeSceneNav='';
-  bar.setAttribute('role','group');
-  bar.setAttribute('aria-label','Scene navigation');
-  const grip=document.createElement('button');
-  grip.type='button';
-  grip.className='ui-control at-scene-nav-grip';
-  grip.title='Drag to move · Right-click to reset';
-  grip.setAttribute('aria-label','Move scene controls. Use arrow keys to move or Home to reset.');
-  grip.innerHTML='<i class="fa-solid fa-grip-vertical" aria-hidden="true"></i>';
-  const toggle=document.createElement('button');toggle.type='button';toggle.className='ui-control';
-  toggle.onclick=()=>void game.settings.set(ID,'compactSceneNavigation',!game.settings.get(ID,'compactSceneNavigation')).catch(fail);
-  const scenes=document.createElement('button');scenes.type='button';scenes.className='ui-control';scenes.textContent='Scenes';
-  scenes.onclick=()=>void openScenePanel().catch(fail);
-  bar.append(grip,toggle,scenes);
-  document.body.append(bar);
-
-  let saved=game.settings.get(ID,key),current,drag;
-  function position(point=saved){
-    const launcher=document.getElementById('adventurers-tome-launcher')?.getBoundingClientRect();
-    const alongside=launcher?.top>=0&&launcher.top<=72;
-    const width=bar.offsetWidth,height=bar.offsetHeight;
-    const left=Number.isFinite(point?.left)?point.left:alongside?launcher.right+10:Math.min(550,window.innerWidth*.42);
-    const top=Number.isFinite(point?.top)?point.top:alongside?launcher.top+(launcher.height-height)/2:24;
-    current={
-      left:Math.max(4,Math.min(left,window.innerWidth-width-4)),
-      top:Math.max(4,Math.min(top,window.innerHeight-height-4))
-    };
-    bar.style.transform=`translate3d(${current.left}px, ${current.top}px, 0)`;
-  }
-  const save=point=>{
-    saved=point;
-    position();
-    void game.settings.set(ID,key,point).catch(fail);
-  };
-  grip.addEventListener('pointerdown',event=>{
-    if(event.button!==0||drag)return;
-    drag={id:event.pointerId,x:event.clientX,y:event.clientY,...current,moved:false};
-    grip.setPointerCapture(event.pointerId);
-  });
-  grip.addEventListener('pointermove',event=>{
-    if(event.pointerId!==drag?.id)return;
-    const dx=event.clientX-drag.x,dy=event.clientY-drag.y;
-    if(!drag.moved&&Math.hypot(dx,dy)<3)return;
-    drag.moved=true;
-    position({left:drag.left+dx,top:drag.top+dy});
-  });
-  grip.addEventListener('pointerup',event=>{
-    if(event.pointerId!==drag?.id)return;
-    const {moved}=drag;
-    drag=null;
-    if(moved)save(current);
-  });
-  grip.addEventListener('lostpointercapture',event=>{
-    if(event.pointerId!==drag?.id)return;
-    drag=null;
-    position();
-  });
-  grip.addEventListener('contextmenu',event=>{
-    event.preventDefault();
-    save({});
-  });
-  const directions={ArrowLeft:[-1,0],ArrowRight:[1,0],ArrowUp:[0,-1],ArrowDown:[0,1]};
-  grip.addEventListener('keydown',event=>{
-    if(event.key!=='Home'&&!Object.hasOwn(directions,event.key))return;
-    event.preventDefault();
-    event.stopPropagation();
-    if(event.key==='Home'){save({});return;}
-    const [dx,dy]=directions[event.key];
-    position({left:current.left+dx*12,top:current.top+dy*12});
-    save(current);
-  });
-  window.addEventListener('resize',()=>position());
-  return {toggle,position};
-}
-
 function renderSceneNav(_app,html){
   if(!game.user?.isGM)return;
   const root=html?.querySelector?html:html?.[0];
   const nav=root?.id==='scene-navigation'?root:root?.querySelector('#scene-navigation');
   if(!nav)return;
   nav.dataset.tomeScenes=game.settings.get(ID,'compactSceneNavigation')?'compact':'standard';
-  refreshSceneNavControls();
 }
+
+const compactScenes=()=>game.settings.get(ID,'compactSceneNavigation');
 
 async function editSceneAccess(scene){
   if(!scene||scene.pack||!game.user.isGM)return;
@@ -765,7 +660,7 @@ Hooks.once('init',()=>{
   registerSceneImportSettings();
   game.keybindings.register(ID,'openScenes',{
     name:'Open Tome Scenes',hint:'Open the GM scene browser.',restricted:true,
-    editable:[{key:'KeyM',modifiers:['Alt','Shift']}],
+    editable:[{key:'KeyM',modifiers:['Shift']}],
     onDown:()=>{
       if(!game.user?.isGM)return false;
       void openScenePanel().catch(fail);
@@ -774,8 +669,10 @@ Hooks.once('init',()=>{
   });
   const setting=(key,name,scope,type,value,options={})=>game.settings.register(ID,key,{name,scope,config:true,type,default:value,...options});
   setting('mapPinStyle','Map pin appearance','world',String,'standard',{choices:{standard:styles.standard,borderless:styles.borderless},onChange:()=>canvas?.notes?.placeables.forEach(applyPinStyle)});
-  setting('compactSceneNavigation','Compact scene navigation','client',Boolean,false,{config:false,onChange:()=>ui.nav?.render()});
-  game.settings.register(ID,'sceneNavPosition',{scope:'client',config:false,type:Object,default:{}});
+  setting('compactSceneNavigation','Compact scene navigation','client',Boolean,false,{config:false,onChange:()=>{
+    ui.nav?.render();
+    game.modules.get(ID)?.api?.gmDock?.refresh();
+  }});
   game.settings.register(ID,FAVORITES,{scope:'user',config:false,type:Array,default:[],onChange:()=>{
     refreshScenePanel();
     if(game.user.isGM)ui.scenes?.render();
@@ -804,7 +701,6 @@ Hooks.on('refreshNote',applyPinStyle);
 Hooks.on('destroyNote',removeGroundPin);
 Hooks.on('renderNoteConfig',pinField);
 Hooks.on('renderSceneNavigation',renderSceneNav);
-Hooks.on('adventurersTomeLauncherReady',refreshSceneNavControls);
 Hooks.on('renderSceneDirectory',renderSceneDirectory);
 Hooks.once('ready',()=>{
   const tome=game.modules.get(ID)?.api;
@@ -815,10 +711,10 @@ Hooks.once('ready',()=>{
   if(compactSetting)compactSetting.config=true;
   tome.sceneNavigation=Object.freeze({open:openScenePanel});
   tome.gmDock?.registerAction('scene-navigation',{icon:'fa-map',title:'Scenes',detail:'Browse and activate Foundry scenes.',
-    visible:()=>sceneDockHost!==globalThis.GuteboysFactory?.gmDockHost||!sceneDockHost,handler:()=>openScenePanel().catch(fail)});
-  registerSceneDockProvider();
+    order:90,handler:()=>openScenePanel().catch(fail)});
+  tome.gmDock?.registerAction('compact-scenes',{icon:'fa-bars-staggered',title:'Compact scenes',detail:'Toggle compact scene navigation.',
+    order:91,pressed:compactScenes,handler:()=>game.settings.set(ID,'compactSceneNavigation',!compactScenes()).catch(fail)});
 });
-Hooks.on('guteboysFactoryGmDockHostReady',registerSceneDockProvider);
 Hooks.on('canvasReady',current=>{
   const id=current.scene?.id;
   if(id&&id!==viewedSceneId){previousSceneId=viewedSceneId;viewedSceneId=id;}

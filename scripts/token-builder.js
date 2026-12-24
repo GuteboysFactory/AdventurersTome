@@ -193,6 +193,7 @@ function builderContent(state,portraitMode) {
   </div>`;
 }
 
+// A caller can pass the native File from a drop event. The editor owns preview URLs and uploads only on Save.
 async function openTokenBuilder(input,{portrait=false,file,position}={}) {
   const actor = editActor(typeof input === 'string' ? await foundry.utils.fromUuid(input) : input);
   if (!canBuild(actor)) throw Error('You need permission to edit this world Actor.');
@@ -277,7 +278,9 @@ async function openTokenBuilder(input,{portrait=false,file,position}={}) {
     if(saving||switching||closed)return dialog;
     switching=true;
     try {
-      if((localFile||source!==initialSource||uiState?.hasChanges())&&!await Dialog.confirm({
+      const nextFile=file ?? localFile;
+      const replacesSource=localFile ? nextFile!==localFile : source!==initialSource;
+      if((uiState?.hasChanges() || replacesSource)&&!await Dialog.confirm({
         window:{title:'Switch artwork editor?'},
         content:`<p>Changes to the ${portrait?'character portrait':'map token'} have not been saved.</p>`,
         yes:{label:'Discard changes and switch'},no:{label:'Keep editing'},rejectClose:false
@@ -285,7 +288,7 @@ async function openTokenBuilder(input,{portrait=false,file,position}={}) {
       if(saving||closed)return dialog;
       const {top,left,width,height}=dialog.position??{};
       await dialog.close();
-      return await openTokenBuilder(actor,{portrait:next,file,position:{top,left,width,height}});
+      return await openTokenBuilder(actor,{portrait:next,file:nextFile,position:{top,left,width,height}});
     } finally {switching=false;}
   }
 
@@ -410,6 +413,8 @@ async function openTokenBuilder(input,{portrait=false,file,position}={}) {
     async function load(path,file=null,url=null){
       const request=++imageRequest;
       image=null;
+      source=path;
+      localFile=file;
       context.clearRect(0,0,canvas.width,canvas.height);
       if (objectUrl&&objectUrl!==url) URL.revokeObjectURL(objectUrl);
       objectUrl=url;
@@ -419,13 +424,16 @@ async function openTokenBuilder(input,{portrait=false,file,position}={}) {
       try {
         const loaded=await loadTokenImage(path);
         if(closed||request!==imageRequest)return;
-        image=loaded;source=path;localFile=file;
+        image=loaded;
         await refreshArtwork();
       } catch (failure) {if(request===imageRequest)error.textContent=failure.message;}
     }
     const accept=file=>{
       if (!file || saving) return;
-      if (!/^image\/(png|jpeg|webp|gif|avif)$/.test(file.type) || file.size>25*1024*1024) {error.textContent='Choose a PNG, JPG, WebP, GIF or AVIF image up to 25 MB.';return;}
+      if (!(file instanceof Blob) || !/^image\/(png|jpeg|webp|gif|avif)$/.test(file.type) || !file.size || file.size>25*1024*1024) {
+        error.textContent='Choose a PNG, JPG, WebP, GIF or AVIF image up to 25 MB.';
+        return;
+      }
       const url=URL.createObjectURL(file);
       void load(url,file,url);
     };
@@ -504,8 +512,16 @@ async function openTokenBuilder(input,{portrait=false,file,position}={}) {
     const fileInput=root.querySelector('[data-tb-file]');
     fileInput.accept='image/png,image/jpeg,image/webp,image/gif,image/avif';
     fileInput.onchange=event=>{accept(event.target.files[0]);event.target.value='';};
-    canvas.ondragover=event=>event.preventDefault();
-    canvas.ondrop=event=>{event.preventDefault();accept(event.dataTransfer.files[0]);};
+    root.addEventListener('dragover',event=>{
+      if(event.dataTransfer?.types.includes('Files'))event.preventDefault();
+    });
+    root.addEventListener('drop',event=>{
+      const file=event.dataTransfer?.files[0];
+      if(!file)return;
+      event.preventDefault();
+      event.stopPropagation();
+      accept(file);
+    });
     let drag;
     canvas.onpointerdown=event=>{
       if (event.button!==0 || controls.fit.value==='whole'||!image) return;

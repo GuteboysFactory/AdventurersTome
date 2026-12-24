@@ -102,7 +102,8 @@ function visibleExtraActions(ctx) {
       try { return typeof config.visible === "function" ? config.visible(ctx) !== false : true; }
       catch (_error) { return false; }
     })
-    .sort((a, b) => Number(a.order ?? 100) - Number(b.order ?? 100) || String(a.title || a.id).localeCompare(String(b.title || b.id)));
+    .sort((a, b) => Number(a.order ?? 100) - Number(b.order ?? 100) || String(a.title || a.id).localeCompare(String(b.title || b.id)))
+    .map(row => typeof row.pressed === "function" ? {...row,pressed:row.pressed()} : row);
 }
 
 function clearAdapterDockActions() {
@@ -454,7 +455,7 @@ function hostedMenu() {
       { separator:true, label:"System actions" },
       ...visibleExtraActions(ctx).map((row) => ({
         id:row.id,
-        label:row.title || row.id,
+        label:row.pressed === true ? (row.title || row.id) + " (on)" : row.title || row.id,
         detail:row.detail || "Provided by the active system adapter.",
         icon:`fa-solid ${row.icon || "fa-wand-magic-sparkles"}`,
         disabled:row.disabled === true,
@@ -538,14 +539,15 @@ function badge(n) {
   return `<span class="at-gmd-badge"${value > 0 ? "" : " hidden"}>${value > 0 ? value : ""}</span>`;
 }
 
-function action(id, icon, title, count=0, disabled=false) {
-  return `<button type="button" class="at-gmd-action" data-gmd-action="${esc(id)}" title="${esc(title)}"${disabled ? " disabled" : ""}><i class="fa-solid ${esc(icon)}"></i>${badge(count)}</button>`;
+function action(id, icon, title, count=0, disabled=false, pressed) {
+  const state = typeof pressed === "boolean" ? ` aria-pressed="${pressed}"` : "";
+  return `<button type="button" class="at-gmd-action" data-gmd-action="${esc(id)}" title="${esc(title)}"${disabled ? " disabled" : ""}${state}><i class="fa-solid ${esc(icon)}"></i>${badge(count)}</button>`;
 }
 
 function barHtml(ctx) {
   const pinned = Boolean(ctx.uuid && String(globalThis.ATTestAI.settings.get(MODULE_ID,PIN_SETTING)||"") === ctx.uuid);
   const custom = visibleExtraActions(ctx)
-    .map((x) => action(x.id, x.icon || "fa-wand-magic-sparkles", x.title || x.id, 0, x.disabled === true))
+    .map((x) => action(x.id, x.icon || "fa-wand-magic-sparkles", x.title || x.id, 0, x.disabled === true, x.pressed))
     .join("");
 
   const buttons = `

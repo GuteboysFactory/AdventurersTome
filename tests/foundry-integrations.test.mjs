@@ -155,15 +155,16 @@ test('scene panel shows only available scenes to players, uses public names and 
   assert.deepEqual(calls,['view','activate']);
 });
 
-test('scene navigation registers its own hosted Tools icon and keeps similarly named folders distinct',()=>{
+test('scene navigation uses the Tome provider and keeps similarly named folders distinct',()=>{
   const providers=new Map(),actions=new Map();
   const host={contract:'gbf-gm-dock-host',hasProvider:id=>providers.has(id),registerProvider:tool=>providers.set(tool.id,tool)};
   const api={gmDock:{registerAction:(id,tool)=>actions.set(id,tool)}};
   const game={user:{isGM:true},modules:new Map([['adventurers-tome',{api}]])};
   const {context,hooks}=fixture('foundry-scene-tools',{game,GuteboysFactory:{gmDockHost:host},installSceneDropTarget(){}});
   hooks.get('ready')();
-  assert.equal(providers.get('adventurers-tome-scenes').menu().items[0].onClick,api.sceneNavigation.open);
-  assert.equal(actions.get('scene-navigation').visible(),false);
+  assert.equal(providers.size,0);
+  assert.equal(typeof actions.get('scene-navigation').handler,'function');
+  assert.equal(typeof actions.get('compact-scenes').handler,'function');
   const parent={id:'main',name:'Region'};
   const folder=id=>({id,name:'Area',getParentFolders:()=>[parent]});
   const tree=context.sceneFolderTree([{id:'one',folder:folder('a')},{id:'two',folder:folder('b')}]);
@@ -172,35 +173,42 @@ test('scene navigation registers its own hosted Tools icon and keeps similarly n
   assert.equal(children.get('b').scenes[0].id,'two');
 });
 
-test('Tome scene controls mount for GMs and leave Foundry scene navigation available to players',async()=>{
-  const makeElement=()=>({dataset:{},style:{},setAttribute(){},append(){},addEventListener(){}});
-  const added=[],actions=[];
-  const api={gmDock:{registerAction:id=>actions.push(id)}};
+test('Tome scene dock controls and shortcut are available to GMs',async()=>{
+  const actions=new Map(), bindings=new Map();
+  const api={gmDock:{registerAction:(id,tool)=>actions.set(id,tool)}};
   const compactSetting={config:false};
+  let compact=true;
   const game={user:{isGM:false},modules:new Map([['adventurers-tome',{api}]]),
-    settings:{get:(_id,key)=>key==='compactSceneNavigation',
+    keybindings:{register:(_id,key,binding)=>bindings.set(key,binding)},
+    settings:{register(){},get:(_id,key)=>key==='compactSceneNavigation' && compact,
+      set:async(_id,key,value)=>{assert.equal(key,'compactSceneNavigation');compact=value;},
       settings:new Map([['adventurers-tome.compactSceneNavigation',compactSetting]])}};
-  const document={createElement:makeElement,body:{append:el=>added.push(el)},getElementById:()=>null};
-  const {hooks,context}=fixture('foundry-scene-tools',{game,document,window:{addEventListener(){}},installSceneDropTarget(){}});
+  const {hooks,context}=fixture('foundry-scene-tools',{game,installSceneDropTarget(){},registerSceneImportSettings(){}});
   const nav={id:'scene-navigation',dataset:{},querySelector(){}};
+  hooks.get('init')();
   hooks.get('ready')();
-  hooks.get('adventurersTomeLauncherReady')();
   hooks.get('renderSceneNavigation')(null,nav);
   await context.openScenePanel();
+  const shortcut=bindings.get('openScenes');
+  assert.equal(shortcut.restricted,true);
+  assert.equal(shortcut.editable[0].key,'KeyM');
+  assert.deepEqual(Array.from(shortcut.editable[0].modifiers),['Shift']);
+  assert.equal(shortcut.onDown(),false);
   assert.equal(api.sceneNavigation,undefined);
-  assert.deepEqual(added,[]);
-  assert.deepEqual(actions,[]);
+  assert.equal(actions.size,0);
   assert.equal(nav.dataset.tomeScenes,undefined);
   assert.equal(compactSetting.config,false);
 
   game.user.isGM=true;
   hooks.get('ready')();
-  hooks.get('adventurersTomeLauncherReady')();
   hooks.get('renderSceneNavigation')(null,nav);
   assert.equal(typeof api.sceneNavigation.open,'function');
-  assert.deepEqual(actions,['scene-navigation']);
-  assert.equal(added.length,1);
+  assert.deepEqual([...actions.keys()],['scene-navigation','compact-scenes']);
   assert.equal(nav.dataset.tomeScenes,'compact');
+  assert.equal(actions.get('compact-scenes').pressed(),true);
+  await actions.get('compact-scenes').handler();
+  hooks.get('renderSceneNavigation')(null,nav);
+  assert.equal(nav.dataset.tomeScenes,'standard');
   assert.equal(compactSetting.config,true);
 });
 

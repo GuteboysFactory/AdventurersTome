@@ -31,6 +31,8 @@ Locate the active module through `game.modules.get("adventurers-tome")?.api`. Su
 | `diceVisualization` | `api.diceTable.prepareChatStage(resolvedDice, { whisper, blind, sceneId })` |
 | `profileNavigation` | `api.genesys.openProfile(actorUuid)` or `api.openRef(api.refForDocument(actor))` |
 
+Token Builder accepts a dropped browser file via `await api.tokenBuilder.open(actorUuid, { portrait: true, file })`. Pass the `File` from `event.dataTransfer.files` directly. The Actor object used by Character Creator also works in place of its UUID. Supported formats are PNG, JPEG, WebP, GIF and AVIF up to 25 MB. Tome previews the file locally, keeps it available when switching between Portrait and Token, and uploads when the user saves. The returned dialog follows the same close and mode-switch behavior as an editor opened without a file.
+
 Capability discovery is local and is not authorization. Token Builder checks edit access on open. The dice capability reflects client preferences, synchronized reveal and competing visualizers. The existing parser already handles public native Genesys chat cards. A native card and an explicit stage must be posted as one roll, never as two messages. `prepareChatStage` accepts evaluated rolls or descriptors `{ kind, value, faces }`, returns timing or `null`, and does not roll dice. Whisper and blind rolls retain Foundry's native chat behavior. Profile navigation checks document access.
 
 ### Optional chat styling
