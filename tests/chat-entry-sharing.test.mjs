@@ -6,12 +6,12 @@ import vm from 'node:vm';
 const source = readFileSync(new URL('../scripts/universal-sharing.js', import.meta.url), 'utf8');
 
 function setup() {
-  const gm = {id: 'gm', name: 'GM'};
+  const gm = {id: 'gm', name: 'GM', isGM:true};
   const player = {id: 'player'};
   const offline = {id: 'offline'};
   const contents = [gm, player, offline];
   const visibleTo = new Set([gm, player]);
-  const messages = [], warnings = [], opened = [];
+  const messages = [], warnings = [], errors = [], opened = [];
   const documents = new Map();
   const hooks = new Map();
   const packs = new Map();
@@ -36,11 +36,11 @@ function setup() {
     CONST: {DOCUMENT_OWNERSHIP_LEVELS:{OBSERVER:2}},
     foundry: {utils:{fromUuid:async uuid => documents.get(uuid) || null}},
     ATTestAI: {assertEnabled() {}, modules: {get: () => ({api})}},
-    ChatMessage: {create: async (data) => messages.push(data)},
-    ui: {notifications: {warn: (message) => warnings.push(message)}}
+    ChatMessage: {create: async (data) => messages.push(data), getSpeaker:()=>({actor:"secret",alias:"Private source"})},
+    ui: {notifications: {warn: (message) => warnings.push(message), error: (message) => errors.push(message)}}
   });
   vm.runInContext(source, context);
-  return {post: context.atusCreateChat, click:context.atusHandleClick, context, player, offline, visibleTo, messages, warnings, opened, hooks, packs, entry, documents};
+  return {post: context.atusCreateChat, click:context.atusHandleClick, context, player, offline, visibleTo, messages, warnings, errors, opened, hooks, packs, entry, documents};
 }
 
 test('entry links can only be posted publicly if offline users also have access', async () => {
@@ -103,6 +103,48 @@ test('an excerpt is sent in place of the link only when the recipient can read e
   documents.delete(page.uuid);
   await post(payload,[player.id]);
   assert.equal(messages.length,1);
+});
+
+test('Genesys NPC snapshots share only Observer fields without granting Actor access', async () => {
+  const {post, context, player, documents, messages} = setup();
+  context.game.system={id:"genesys-vtt"};
+  const actor={uuid:"Actor.secret",documentName:"Actor",type:"npc",name:"Private source",
+    system:{soak:123},ownership:{default:0},testUserPermission:()=>false};
+  documents.set(actor.uuid,actor);
+  context.atusReadGenesysObserver=async()=>({name:"Unknown figure", portrait:"private-portrait.webp",
+    known:{occupation:"Gatekeeper",learned:"Use the <north> gate.",privateVault:"secret note",soak:"123"}});
+  const snapshot={genesysObserverUuid:actor.uuid};
+  await post(snapshot);
+  await post(snapshot,[player.id]);
+  assert.equal(messages.length,2);
+  for (const message of messages) {
+    assert.match(message.content,/Gatekeeper/);
+    assert.match(message.content,/Use the &lt;north&gt; gate\./);
+    assert.doesNotMatch(JSON.stringify(message),/Private source|Actor\.secret|secret note|private-portrait|123/);
+  }
+  assert.equal(messages[0].content,messages[1].content);
+  assert.equal(messages[0].whisper,undefined);
+  assert.deepEqual([...messages[1].whisper],[player.id,"gm"]);
+  assert.deepEqual(actor.ownership,{default:0});
+  await post({documentUuid:actor.uuid});
+  assert.equal(messages.length,2);
+});
+
+test('Genesys snapshot failures report an error and create no chat message', async () => {
+  const {context, player, documents, messages, errors} = setup();
+  context.game.system={id:"genesys-vtt"};
+  const actor={uuid:"Actor.secret",documentName:"Actor",type:"monster"};
+  documents.set(actor.uuid,actor);
+  context.atusReadGenesysObserver=async()=>({name:"Unknown figure",known:{}});
+  const payload={genesysObserverUuid:actor.uuid};
+  await context.atusPostChat(payload);
+  assert.match(errors.at(-1),/no approved Player View/);
+  await context.atusPostChat(payload,["missing-user"]);
+  assert.match(errors.at(-1),/recipient is no longer available/);
+  context.game.user=player;
+  await context.atusPostChat(payload);
+  assert.match(errors.at(-1),/unavailable to share/);
+  assert.equal(messages.length,0);
 });
 
 test('chat routes Tome entries and older shared journals through Tome while native sheet links keep their click', async () => {

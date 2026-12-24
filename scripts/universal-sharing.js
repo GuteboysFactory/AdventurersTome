@@ -275,8 +275,61 @@ function atusSnapshotCurrentView() {
 }
 
 const ATUS_NATIVE_TYPES = new Set(["Actor", "Item", "JournalEntry", "JournalEntryPage", "Scene", "RollTable", "Cards"]);
+const ATUS_OBSERVER_FIELDS = [
+  ["occupation", "Occupation"], ["home", "Home"], ["met", "First met"], ["appearance", "First impression"],
+  ["ties", "Connections"], ["learned", "What you know"], ["promises", "Promises & requests"]
+];
 const atusIsLink = (payload) => Boolean(payload.refKey || payload.documentUuid);
 const atusChecksAccess = payload => atusIsLink(payload) || Boolean(payload.sourceUuids?.length);
+const atusGenesysNpc = entry => game.system?.id === "genesys-vtt" && entry?.documentName === "Actor" &&
+  ["npc", "monster"].includes(entry.type);
+
+async function atusReadGenesysObserver(actor) {
+  const route = path => foundry.utils.getRoute("systems/genesys-vtt/dist/module/" + path);
+  const [{known33}, {eligible31, art31}] = await Promise.all([
+    import(route("observer33.js")), import(route("encounter31.js"))
+  ]);
+  // Observer fields are party knowledge. Recipient-specific identity grants must stay scoped.
+  return {
+    name: eligible31(actor) ? actor.name : "Unknown figure",
+    portrait: art31(actor),
+    known: known33(actor)
+  };
+}
+
+async function atusGenesysSnapshot(uuid) {
+  const sender = game.user;
+  const api = globalThis.ATTestAI.modules.get(ATUS_MODULE_ID)?.api;
+  const entry = await foundry.utils.fromUuid(uuid);
+  if (!sender?.isGM || game.user !== sender || !atusGenesysNpc(entry) || !atusCanReadNative(entry, sender, api)) {
+    throw Error("Adventurer's Tome: This Genesys Player View is unavailable to share.");
+  }
+  let view;
+  try { view = await atusReadGenesysObserver(entry); }
+  catch { throw Error("Adventurer's Tome: Could not read the Genesys Player View. Check that the Genesys system files are available."); }
+  if (game.user !== sender || !sender.isGM || !atusCanReadNative(entry, sender, api)) {
+    throw Error("Adventurer's Tome: Access changed before sharing the Player View.");
+  }
+  const title = view.name || "Unknown figure";
+  const fields = ATUS_OBSERVER_FIELDS.flatMap(([key,label]) =>
+    typeof view.known?.[key] === "string" && view.known[key].trim() ? [[label,view.known[key]]] : []);
+  if (!fields.length && title === "Unknown figure") {
+    throw Error("Adventurer's Tome: This character has no approved Player View information to share.");
+  }
+  let image = "";
+  if (view.portrait && title !== "Unknown figure") {
+    try {
+      const url = new URL(view.portrait, document.baseURI);
+      if (["http:", "https:"].includes(url.protocol) && /\.(?:png|jpe?g|webp|gif|avif|svg)$/i.test(url.pathname) &&
+          !/\btome-private-(?:vault|adventures)\b/i.test(decodeURIComponent(url.pathname))) {
+        image = `<img src="${atusEscape(view.portrait)}" alt="" loading="lazy">`;
+      }
+    } catch { /* The approved text still stands on its own. */ }
+  }
+  const known = fields.map(([label,value]) =>
+    `<p><strong>${label}</strong><br>${atusEscape(value).replaceAll("\n","<br>")}</p>`).join("");
+  return {title, text:title, snapshot:true, html:`<div class="at-doc-chat-summary">${image}<div>${known}</div></div>`};
+}
 
 function atusCanReadNative(entry, user, api) {
   if (!entry || !user || !ATUS_NATIVE_TYPES.has(entry.documentName)) return false;
@@ -341,6 +394,11 @@ function atusShareDocument(entry,refKey){
 }
 
 async function atusCreateChat(payload, whisper = []) {
+  const observerSnapshot = Boolean(payload?.genesysObserverUuid);
+  if (observerSnapshot) {
+    if (whisper.some(id=>!game.users.get(id))) throw Error("Adventurer's Tome: A whisper recipient is no longer available.");
+    payload = await atusGenesysSnapshot(payload.genesysObserverUuid);
+  }
   if (payload && atusChecksAccess(payload)) {
     if (payload.documentUuid) {
       const document = await foundry.utils.fromUuid(payload.documentUuid);
@@ -361,7 +419,8 @@ async function atusCreateChat(payload, whisper = []) {
     };
   }
   if (!payload?.text) return;
-  const speaker = ChatMessage.getSpeaker?.() ?? { alias: game.user?.name || "Adventurer's Tome" };
+  const fallbackSpeaker = { alias: game.user?.name || "Adventurer's Tome" };
+  const speaker = observerSnapshot ? fallbackSpeaker : ChatMessage.getSpeaker?.() ?? fallbackSpeaker;
   const data = {
     user: game.user?.id,
     content: atusChatCard(payload),
@@ -369,11 +428,15 @@ async function atusCreateChat(payload, whisper = []) {
     flags: { [ATUS_MODULE_ID]: { sharedFromTome: true, sourceTitle: payload.title || "" } }
   };
   if (whisper.length) data.whisper = Array.from(new Set([...whisper, game.user?.id].filter(Boolean)));
-  await ChatMessage.create(data);
+  if (!await ChatMessage.create(data)) throw Error("Adventurer's Tome: Foundry did not create the chat message.");
   atusCloseMenu();
   atusHideToolbar();
   atusCaptured = null;
   globalThis.getSelection?.()?.removeAllRanges?.();
+}
+
+function atusPostChat(payload, whisper) {
+  return atusCreateChat(payload, whisper).catch(error=>ui.notifications.error(error.message));
 }
 
 function atusUserList() {
@@ -435,7 +498,7 @@ function atusOpenWhisperMenu(payload, anchor) {
     }
     if (event.target.closest("[data-atus-send-whisper]")) {
       const recipients = [...atusMenu.querySelectorAll("input:checked")].map((box) => box.value);
-      void atusCreateChat(payload, recipients);
+      if (recipients.length) void atusPostChat(payload, recipients);
     }
   });
 }
@@ -457,7 +520,7 @@ function atusOpenShareMenu(payload, anchor) {
   atusMenu.style.left = `${Math.max(margin, Math.min(rect.right - width, window.innerWidth - width - margin))}px`;
   atusMenu.style.top = `${Math.max(margin, Math.min(rect.bottom + 6, window.innerHeight - 130))}px`;
   atusMenu.addEventListener("click", (event) => {
-    if (event.target.closest("[data-atus-menu-public]")) void atusCreateChat(payload);
+    if (event.target.closest("[data-atus-menu-public]")) void atusPostChat(payload);
     if (event.target.closest("[data-atus-menu-whisper]")) atusOpenWhisperMenu(payload, anchor);
   });
 }
@@ -523,7 +586,7 @@ function atusHandleClick(event) {
     const payload = atusCaptured;
     if (!payload) return ui.notifications.warn("Adventurer's Tome: Select some text first.");
     if (payload.sourceUuids) atusOpenShareMenu(payload, publicButton);
-    else void atusCreateChat(payload);
+    else void atusPostChat(payload);
     return;
   }
 
@@ -578,6 +641,7 @@ function atusNativeHeader(app, html) {
   button.addEventListener("pointerdown", event => event.preventDefault());
   button.onclick = (event) => {
     event.stopPropagation();
+    if (game.user?.isGM && atusGenesysNpc(entry)) return atusOpenShareMenu({genesysObserverUuid:entry.uuid},button);
     const selection = atusCaptureSelection();
     if (selection?.sourceSheet === sheet) return atusOpenShareMenu(selection,button);
     atusOpenNativeShare(entry, button);
