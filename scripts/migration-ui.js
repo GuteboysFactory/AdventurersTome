@@ -276,19 +276,46 @@ import './migration-portraits.js';
       return this.run(async signal => {
         const {getGapAdventureSource} = await import("./gap-preview.mjs");
         const {installGapReference} = await import("./gap-projection-import.mjs");
-        const {planRc14Actors, installRc14Actors} = await import("./gap-rc14-actors.mjs");
-        const {inspectRc14, rememberRc14} = await import("./gap-rc14-workspace.mjs");
+        const {planRc14Actors, installRc14Actors, readRc14ArtworkBindings} = await import("./gap-rc14-actors.mjs");
+        const {inspectRc14, rememberRc14, prepareRc14ProjectionImages} = await import("./gap-rc14-workspace.mjs");
         const {completeRc14Coverage} = await import("./gap-rc14-coverage.mjs");
-        const {saveRc14Archive, saveRc14GmActorNames} = await import("./gap-rc14-archive.mjs");
+        const {saveRc14Archive, saveRc14GmActorNames, rc14Archives, loadRc14Archive} = await import("./gap-rc14-archive.mjs");
         const {planRc14Vault, saveRc14Vault} = await import("./gap-rc14-vault.mjs");
         const source = getGapAdventureSource(this.gapPreview), env = this.gapInstallEnv(signal);
         if (!source?.archive || !env.canWriteGapReference()) throw Error("Open Private Vault as the active GM before importing RC14.");
         const model = await inspectRc14(source.archive);
         const plan = await planRc14Actors(source.archive, source.reference, env, protectedProfiles);
         const privatePlan = await planRc14Vault(source.archive, plan, env.digest);
+        const archiveRevision = this.gapPreview.archiveRevision;
+        const previous = archiveRevision && rc14Archives().find(row =>
+          row.packId === this.gapPreview.id && row.version === this.gapPreview.version && !row.archiveRevision);
+        if (previous) {
+          env.progress("Reading previously imported artwork…");
+          const {previewGap} = await import("./gap-preview.mjs");
+          const priorFile = await loadRc14Archive(previous.id, signal);
+          const priorPreview = await previewGap(priorFile, {systemId:game.system.id, digest:env.digest, signal});
+          const prior = getGapAdventureSource(priorPreview)?.archive;
+          if (!prior) throw Error("Tome could not verify the previous RC14 archive for the artwork update.");
+          env.previousRc14Artwork = await readRc14ArtworkBindings(prior);
+          env.renderPreviousRc14Artwork = (bindings, selected) =>
+            prepareRc14ProjectionImages(prior, bindings, selected, env.digest, env.canWrite);
+          const assetRoot = "worlds/" + game.world.id + "/assets/actors/";
+          env.isRc14ProjectedImage = path => Boolean(path && (path.startsWith("data:image/webp;base64,") ||
+            (path.startsWith(assetRoot) && /^(?:img|prototypeToken-texture-src)-[\w-]+\.webp$/.test(path.slice(assetRoot.length)))));
+          env.matchesRc14ProjectedImage = async (path, expected) => {
+            if (path.startsWith("data:")) return path === expected;
+            signal.throwIfAborted();
+            if (!env.canWriteGapReference()) throw Error("The GM or Vault session changed.");
+            const response = await fetch(foundry.utils.getRoute(path), {signal, credentials:"same-origin"});
+            if (!response.ok) return false;
+            const bytes = new Uint8Array(await response.arrayBuffer());
+            const priorBytes = Uint8Array.from(atob(expected.split(",")[1]), character => character.charCodeAt(0));
+            return bytes.length === priorBytes.length && bytes.every((byte, index) => byte === priorBytes[index]);
+          };
+        }
         signal.throwIfAborted();
         const {entry, reused} = await saveRc14Archive(source.archive.file, {packId: this.gapPreview.id,
-          title: this.gapPreview.title, version: this.gapPreview.version}, signal, env.progress);
+          title: this.gapPreview.title, version: this.gapPreview.version, archiveRevision}, signal, env.progress);
         rememberRc14(entry.id, model);
         await saveRc14GmActorNames(Object.fromEntries(plan.actors.filter(row => row.gmName)
           .map(row => [row.document._id, row.gmName])), signal);

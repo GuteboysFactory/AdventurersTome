@@ -71,7 +71,9 @@ export async function saveRc14Archive(file, metadata, signal, progress) {
   requireAccess(stamp, true);
   if (!crypto.subtle || !crypto.randomUUID) throw Error("Private adventure storage requires HTTPS or localhost.");
   const secure = vault();
-  const previous = rc14Archives().find(row => row.packId === metadata.packId && row.version === metadata.version);
+  const matches = row => row.packId === metadata.packId && row.version === metadata.version &&
+    row.archiveRevision === metadata.archiveRevision;
+  const previous = rc14Archives().find(matches);
   if (previous) return {entry: previous, reused: true};
   if (!file?.size || file.size > maximum) throw Error("Invalid private adventure archive.");
   const id = crypto.randomUUID(), rawKey = crypto.getRandomValues(new Uint8Array(32));
@@ -100,7 +102,7 @@ export async function saveRc14Archive(file, metadata, signal, progress) {
   await secure.refresh();
   requireAccess(stamp, true);
   const archives = rc14Archives();
-  const concurrent = archives.find(row => row.packId === metadata.packId && row.version === metadata.version);
+  const concurrent = archives.find(matches);
   if (concurrent) return {entry: concurrent, reused: true};
   const entry = {...metadata, id, key: encodedKey, blocks, size: file.size};
   await secure.set(keyName, JSON.stringify({archives: [...archives, entry]}));

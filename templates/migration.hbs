@@ -20,7 +20,7 @@
       <label>GAP or source ZIP <input type="file" name="gapPackage" accept=".gap,.zip" {{#if busy}}disabled{{/if}}></label>
       <button type="button" class="at-migration-primary" data-action="previewGap" {{#if busy}}disabled{{/if}}>Preview Adventure</button>
       {{#if gapPreview}}
-      <h3>{{gapPreview.title}} · {{gapPreview.version}}</h3>
+      <h3>{{gapPreview.title}} · {{#if gapPreview.archiveRevision}}{{gapPreview.archiveRevision}}{{else}}{{gapPreview.version}}{{/if}}</h3>
       {{#if gapPreview.projected}}
       {{#if gapPreview.fullArchiveReady}}
       <p>Install RC14 with playable Standard NPCs. Foundry can send their names, portraits and standard attack mechanics to player clients even with Ownership set to None. Secret story material, unbound variants and manual rules stay in the GM workspace.</p>
@@ -52,7 +52,7 @@
       {{#if gapFull.actorReport.issues.length}}<details><summary>{{gapFull.actorReport.issues.length}} Actor import issues</summary>{{#each gapFull.actorReport.issues}}<p>{{name}} · {{reason}}</p>{{/each}}</details>{{/if}}
       <button type="button" data-action="openRc14Archive">Open RC14 in Tome</button>{{/if}}
       {{else}}
-      <p class="at-migration-notice" role="status">Full installation is blocked for {{gapPreview.projectionContract}}. This package needs its Standard and Protected import rules.</p>
+      <p class="at-migration-notice" role="status">{{#if gapPreview.archiveMismatch}}This GAP file does not match an RC14 archive supported by this Tome version.{{else}}Full installation is blocked for {{gapPreview.projectionContract}}. This package needs its Standard and Protected import rules.{{/if}}</p>
       {{#if gapPreview.referenceReady}}
       <p>{{gapPreview.profileCount}} profile bindings · {{gapPreview.encounterCount}} encounter plans. The reference test imports only Gute into a fresh test world.</p>
       <button type="button" class="at-migration-primary" data-action="importGapReference" {{#if busy}}disabled{{/if}}>Import Gute test profile</button>

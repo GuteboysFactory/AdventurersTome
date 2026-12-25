@@ -25,6 +25,23 @@ export function rc14ActorId(packId, sourceId, digest) {
   return digest(encode(actorKey(packId, sourceId))).then(sha => sha.slice(0, 16));
 }
 
+export async function readRc14ArtworkBindings(archive) {
+  const contract = archive.manifest.standardPlayContract;
+  const [bindings, media] = await Promise.all([archive.json(contract.bindingIndex), archive.json(contract.mediaBindingIndex)]);
+  const bySource = new Map(bindings.records.map(row => [row.sourceActorId, row]));
+  const byMedia = new Map(media.records.map(row => [row.id, row]));
+  return async sourceId => {
+    const binding = bySource.get(sourceId);
+    if (!binding || binding.profileMode !== "Standard" || binding.path.startsWith("private-profiles/")) return {};
+    const profile = await archive.json(binding.path);
+    return Object.fromEntries(["portrait","token"].flatMap(purpose => {
+      const row = byMedia.get(profile[purpose + "AssetId"]);
+      return row?.purpose === purpose && row.visibility === "gm-private" && row.grantOnlyWithProjectionOrReveal
+        ? [[purpose, row]] : [];
+    }));
+  };
+}
+
 export function standardActorData(profile, {noncombat = false, declassifyBase = false, production = false} = {}) {
   const {name, documentType, genesysRole: role, health, skills, defense, soak, group} = profile;
   const stats = profile.characteristics;
@@ -281,9 +298,21 @@ export async function installRc14Actors(plan, env, title) {
     const folder = folders.get(entry.folderPath);
     env.progress?.("Installing NPCs " + (index + 1) + " / " + plan.actors.length);
     try {
-      const config = await env.prepareGapReferenceImages(artwork, {
-        portrait:isDefault(saved?.img), token:isDefault(saved?.prototypeToken?.texture?.src)
-      });
+      const current = {portrait:saved?.img, token:saved?.prototypeToken?.texture?.src};
+      const selected = {portrait:isDefault(current.portrait), token:isDefault(current.token)};
+      if (saved && !entry.protectedActor && env.previousRc14Artwork) {
+        const previous = await env.previousRc14Artwork(entry.sourceActorId);
+        const comparison = Object.fromEntries(Object.keys(artwork).map(purpose => [purpose,
+          Boolean(previous[purpose] && previous[purpose].sha256 !== artwork[purpose].sha256 &&
+            env.isRc14ProjectedImage(current[purpose]))]));
+        if (Object.values(comparison).some(Boolean)) {
+          const previousImages = await env.renderPreviousRc14Artwork(previous, comparison);
+          for (const purpose of Object.keys(previousImages)) {
+            selected[purpose] ||= await env.matchesRc14ProjectedImage(current[purpose], previousImages[purpose]);
+          }
+        }
+      }
+      const config = await env.prepareGapReferenceImages(artwork, selected);
       check();
       if (saved) {
         const upgrade = entry.wasPlaceholder && !entry.protectedActor;
