@@ -6,6 +6,9 @@ const types=['Actor','Item','JournalEntry','Scene','RollTable','Cards'];
 const views=new Map(), mounted=new WeakSet();
 const privateLabels=new Map();
 const privateProfiles=new Map();
+const searchableDirectories=new WeakSet();
+const privateTokenLabels=new WeakSet();
+let gmTokenNames={};
 const tome=()=>game.modules.get(ID)?.api;
 const esc=value=>foundry.utils.escapeHTML(String(value??''));
 const dialog=()=>foundry.applications.api.DialogV2;
@@ -13,18 +16,37 @@ const fail=error=>ui.notifications.error(error.message);
 const scope=()=>`${game.world.id}:${game.user.id}`;
 
 function paintPrivateActorLabel(label, actor, names){
-  if(!label||actor?.name!=='Protected NPC'||!actor.getFlag(ID,'gapProtectedNpc'))return;
-  privateLabels.set(label,{actorId:actor.id, original:actor.name});
-  label.textContent=names[actor.id]||actor.name;
+  const actorId=actor?.token?.actorId??actor?.id;
+  if(!label||!actorId||!names[actorId])return;
+  if(!privateLabels.has(label))privateLabels.set(label,{actorId, original:label.textContent});
+  label.textContent=names[actorId];
 }
 
 function prunePrivateActorLabels(){
   for(const label of privateLabels.keys())if(!label.isConnected)privateLabels.delete(label);
 }
 
+function paintPrivateTokenLabel(token){
+  if(!token?.nameplate||!token.document)return;
+  const label=token.nameplate;
+  const name=rc14ArchiveAccess()?gmTokenNames[token.document.actorId]:undefined;
+  if(name&&name!==token.document.name){
+    privateTokenLabels.add(label);
+    if(label.text!==name)label.text=name;
+  }else if(privateTokenLabels.delete(label)){
+    label.text=token.document.name;
+  }
+}
+
+function refreshPrivateTokenLabels(names=rc14GmActorNames()){
+  gmTokenNames=names;
+  for(const token of globalThis.canvas?.tokens?.placeables??[])paintPrivateTokenLabel(token);
+}
+
 function refreshPrivateActorLabels(){
   prunePrivateActorLabels();
   const names=rc14GmActorNames();
+  refreshPrivateTokenLabels(names);
   for(const [label,{actorId,original}] of privateLabels){
     label.textContent=names[actorId]||original;
   }
@@ -34,6 +56,63 @@ function refreshPrivateActorLabels(){
     panel.remove();
     privateProfiles.delete(panel);
   }
+  const encounter=document.getElementById('genesys-encounter-tracker');
+  if(encounter){
+    if(rc14ArchiveAccess())paintGmEncounter(encounter,names);
+    else encounter.querySelector('[data-tome-encounter-npc]')?.remove();
+  }
+}
+
+function enableGmActorSearch(app){
+  if(searchableDirectories.has(app)||typeof app._matchSearchEntries!=='function')return;
+  searchableDirectories.add(app);
+  const match=app._matchSearchEntries;
+  app._matchSearchEntries=function(query,entries,folders,expand,options){
+    match.call(this,query,entries,folders,expand,options);
+    const filter=foundry.applications.ux.SearchFilter;
+    for(const [id,name] of Object.entries(rc14GmActorNames())){
+      if(!filter.testQuery(query,name))continue;
+      const actor=this.collection.get(id);
+      if(!actor)continue;
+      entries.add(id);
+      const visited=new Set();
+      for(let folder=actor.folder;folder&&!visited.has(folder.id);folder=folder.folder){
+        visited.add(folder.id);
+        expand.add(folder.id);
+      }
+    }
+  };
+}
+
+function paintGmEncounter(root,names){
+  if(!Object.keys(names).length)return;
+  for(const node of root.querySelectorAll('.gv-token[data-gv-turn], .genesys-participant-card-v1824[data-actor-ref]')){
+    const ref=node.dataset.gvTurn??node.dataset.actorRef;
+    const actor=foundry.utils.fromUuidSync(ref);
+    paintPrivateActorLabel(node.querySelector('.genesys-participant-heading-v1824 strong, :scope > strong'),actor,names);
+  }
+  const search=root.querySelector('[data-gv-join="gm"]');
+  const initiative=game.genesysVtt?.initiative;
+  if(!search||typeof initiative?.addSceneParticipant!=='function'||root.querySelector('[data-tome-encounter-npc]'))return;
+  const button=document.createElement('button');
+  button.type='button';
+  button.dataset.tomeEncounterNpc='';
+  button.textContent='Find NPC';
+  button.addEventListener('click',()=>{
+    const scene=canvas.scene;
+    if(!scene||!rc14ArchiveAccess())return;
+    const existing=new Set(initiative.sceneState(scene).entries.map(row=>row.actorRef));
+    void tome()?.quickSearch?.open({query:'',restrictTypes:['Actor'],allow:row=>{
+      const actor=foundry.utils.fromUuidSync(row.uuid);
+      return !row.packId&&['npc','monster'].includes(actor?.type)&&!existing.has(row.uuid);
+    },onSubmit:async row=>{
+      if(!rc14ArchiveAccess()||canvas.scene!==scene)throw Error('The active scene or GM access changed.');
+      const actor=foundry.utils.fromUuidSync(row.uuid);
+      if(!actor||!['npc','monster'].includes(actor.type))throw Error('This NPC is no longer available.');
+      await initiative.addSceneParticipant(actor,undefined,undefined,scene);
+    }}).catch(fail);
+  });
+  search.after(button);
 }
 
 async function showPrivateProfile(root,actor){
@@ -140,6 +219,7 @@ function decorate(app,html){
   if(!list||!collection||!types.includes(app.documentName)||game.packs.get(collection.collection)===collection)return;
   prunePrivateActorLabels();
   const names=app.documentName==='Actor'?rc14GmActorNames():{};
+  if(app.documentName==='Actor'&&game.system.id==='genesys-vtt')enableGmActorSearch(app);
   const key=`${scope()}:${app.documentName}`;
   const state=views.get(key)||{ids:new Set(),selecting:false};views.set(key,state);
   for(const id of state.ids)if(!collection.get(id))state.ids.delete(id);
@@ -207,16 +287,29 @@ function decorate(app,html){
 }
 
 Hooks.on('renderDocumentDirectory',decorate);
+Hooks.on('canvasReady',()=>refreshPrivateTokenLabels());
+Hooks.on('drawToken',paintPrivateTokenLabel);
+Hooks.on('refreshToken',paintPrivateTokenLabel);
 Hooks.on('renderApplicationV2',(app,html)=>{
   if(!game.user?.isGM||game.system.id!=='genesys-vtt')return;
-  const actor=app.document??app.actor;
-  if(actor?.documentName!=='Actor'||actor.name!=='Protected NPC'||!actor.getFlag(ID,'gapProtectedNpc'))return;
   const root=app.element??html;
   const names=rc14GmActorNames();
+  if(root?.id==='genesys-encounter-tracker'){
+    paintGmEncounter(root,names);
+    return;
+  }
+  const actor=app.document??app.actor;
+  if(actor?.documentName!=='Actor')return;
   paintPrivateActorLabel(root?.querySelector('.window-title'),actor,names);
-  if(names[actor.token?.actorId??actor.id])void showPrivateProfile(root,actor);
+  paintPrivateActorLabel(root?.querySelector('[data-npc42] .banner42 .name42'),actor,names);
+  if(actor.getFlag(ID,'gapProtectedNpc')&&names[actor.token?.actorId??actor.id])void showPrivateProfile(root,actor);
 });
 for(const hook of ['adventurersTomeVaultLockChanged','adventurersTomeRc14GmActorNamesChanged','updateUser','closeGame']){
   Hooks.on(hook,refreshPrivateActorLabels);
 }
-Hooks.on('closeApplicationV2',refreshPrivateActorLabels);
+for(const hook of ['adventurersTomeVaultLockChanged','adventurersTomeRc14GmActorNamesChanged']){
+  Hooks.on(hook,()=>{
+    if(game.user?.isGM&&game.system.id==='genesys-vtt'&&ui.actors?.rendered)void ui.actors.render({force:true});
+  });
+}
+Hooks.on('closeApplicationV2',prunePrivateActorLabels);

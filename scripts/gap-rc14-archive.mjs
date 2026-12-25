@@ -33,23 +33,56 @@ export function rc14Archives() {
 
 export function rc14GmActorNames() {
   if (!rc14ArchiveAccess()) return {};
-  return JSON.parse(vault().get(actorNamesKey));
+  const {indexedArchives, ...names} = JSON.parse(vault().get(actorNamesKey));
+  return names;
 }
 
-export async function saveRc14GmActorNames(names, signal) {
-  if (!Object.keys(names).length) return;
+export async function saveRc14GmActorNames(names, signal, archiveId) {
+  if (!Object.keys(names).length && !archiveId) return;
   const stamp = owner(), secure = vault();
   requireAccess(stamp, true);
   await secure.refresh();
   signal?.throwIfAborted();
   requireAccess(stamp, true);
   if (vault() !== secure) throw Error("Private Vault changed during import.");
-  const previous = rc14GmActorNames();
-  if (Object.entries(names).every(([id, name]) => previous[id] === name)) return;
-  await secure.set(actorNamesKey, JSON.stringify({...previous, ...names}));
+  const previous = JSON.parse(secure.get(actorNamesKey));
+  const indexed = previous.indexedArchives ?? [];
+  if ((!archiveId || indexed.includes(archiveId)) && Object.entries(names).every(([id, name]) => previous[id] === name)) return;
+  await secure.set(actorNamesKey, JSON.stringify({...previous, ...names,
+    indexedArchives: archiveId ? [...new Set([...indexed, archiveId])] : indexed}));
   requireAccess(stamp, true);
   Hooks.callAll("adventurersTomeRc14GmActorNamesChanged");
 }
+
+let nameBackfill;
+function backfillNames() {
+  if (nameBackfill || !rc14ArchiveAccess() || game.users.activeGM?.id !== game.user.id) return;
+  const indexed = JSON.parse(vault().get(actorNamesKey)).indexedArchives ?? [];
+  const archives = [...new Map(rc14Archives().map(row => [row.packId, row])).values()]
+    .filter(row => !indexed.includes(row.id));
+  if (!archives.length) return;
+  const stamp = owner();
+  nameBackfill = (async () => {
+    const {previewGap, getGapAdventureSource} = await import("./gap-preview.mjs");
+    const {collectRc14GmActorNames} = await import("./gap-rc14-actors.mjs");
+    const digest = globalThis.AdventurersTomeMigrationCore.digest;
+    for (const {id} of archives) {
+      requireAccess(stamp, true);
+      const file = await loadRc14Archive(id);
+      const preview = await previewGap(file, {systemId:game.system.id, digest});
+      const archive = getGapAdventureSource(preview)?.archive;
+      if (!archive) continue;
+      const names = await collectRc14GmActorNames(archive, digest, actorId=>game.actors.get(actorId));
+      requireAccess(stamp, true);
+      await saveRc14GmActorNames(names, undefined, id);
+    }
+  })().catch(error => {
+    if (rc14ArchiveAccess()) console.warn("Adventurer's Tome | Could not restore GM NPC names.", error);
+  }).finally(() => { nameBackfill = undefined; });
+}
+
+globalThis.Hooks?.once("ready", backfillNames);
+globalThis.Hooks?.on("adventurersTomeVaultLockChanged", backfillNames);
 
 function requireAccess(stamp, active = false) {
   if (!rc14ArchiveAccess() || owner() !== stamp || active && game.users.activeGM?.id !== game.user.id) {

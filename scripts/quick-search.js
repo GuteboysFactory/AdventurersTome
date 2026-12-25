@@ -1,4 +1,5 @@
 import {searchRows,calculate,captureTextTarget,keybindMatches,normalizeSearch} from './quick-search-core.mjs';
+import {rc14GmActorNames} from './gap-rc14-archive.mjs';
 const ID='adventurers-tome',api=()=>game.modules.get(ID)?.api,types=['Actor','Item','JournalEntry','Scene','RollTable','Macro'];
 const esc=v=>foundry.utils.escapeHTML(String(v??''));
 let calcHistory=[],dialog=null,opening=null,rows=[],indexEpoch=0,indexed=false,refreshTimer;
@@ -29,7 +30,7 @@ async function buildIndex(paint){
  if(epoch===indexEpoch){indexed=true;paint('Index ready');}
 }
 function proseTarget(view){const before=view.state.doc,selection=view.state.selection;return {label:'Insert link',text:before.textBetween(selection.from,selection.to,' '),insert(text){if(view.isDestroyed||!view.state.doc.eq(before))throw Error('The editor changed. Reopen Quick Search from the editor.');view.dispatch(view.state.tr.insertText(text,selection.from,selection.to));view.focus();}};}
-const link=row=>`@UUID[${row.documentUuid||row.uuid}${row.anchor?'#'+row.anchor:''}]{${String(row.name).replace(/[{}\r\n]/g,'')}}`;
+const link=row=>`@UUID[${row.documentUuid||row.uuid}${row.anchor?'#'+row.anchor:''}]{${String(row.publicName??row.name).replace(/[{}\r\n]/g,'')}}`;
 async function resolve(row){if(!permitted({...row,uuid:row.documentUuid||row.uuid.split('#')[0]}))throw Error('This document is no longer available to you.');const doc=await fromUuid(row.documentUuid||row.uuid.split('#')[0]);if(!visible(doc))throw Error('This document is no longer available to you.');return doc;}
 async function copy(text){if(navigator.clipboard?.writeText)return navigator.clipboard.writeText(text);const input=document.createElement('textarea');input.value=text;document.body.append(input);input.select();const ok=document.execCommand('copy');input.remove();if(!ok)throw Error('Copy is unavailable. Select the link manually.');}
 function actions(row,target){
@@ -81,7 +82,7 @@ export function openQuickSearch(options={}){
 }
 async function createQuickSearch(options={}){
  if(!game.user?.isGM)throw Error('Tome Quick Search is currently a GM tool.');
- if(dialog){if(dialog.rendered&&!dialog.element?.classList.contains('minimizing')){dialog.bringToFront();return dialog;}await dialog.close({animate:false});}
+ if(dialog){if(!options.onSubmit&&dialog.rendered&&!dialog.element?.classList.contains('minimizing')){dialog.bringToFront();return dialog;}await dialog.close({animate:false});}
  const target=options.target||captureTextTarget(document.activeElement),selectedText=target?.text||document.getSelection()?.toString()||'';
  const stamp=game.user.id,context=target;let results=[],selection=0,actionIndex=0,status='Index ready',query=options.query??selectedText,locked=false,limit=60;
  dialog=new foundry.applications.api.DialogV2({window:{title:'Tome Quick Search',resizable:true},position:{width:730,top:100},classes:['at-quick-search'],form:{closeOnSubmit:false},content:'<section class="at-qs"><label>Find campaign content<input type="search" data-query placeholder="Search · @ filters · ? help" autocomplete="off" autofocus></label><div class="at-qs-filters"><label>Type<select data-type><option value="">All types</option></select></label><label>Folder<select data-folder><option value="">All folders</option></select></label><label>Compendium<select data-pack><option value="">World &amp; compendiums</option></select></label><button type="button" data-reindex>Rebuild index</button></div><p data-status role="status"></p><div data-results role="listbox" aria-label="Search results"></div><div class="at-qs-footer"><span>↑ ↓ Select · Tab Action · Enter Use · Shift Keep open</span><button type="button" data-more>More results</button></div></section>',buttons:[{action:'close',label:'Close',callback:()=>dialog.close()}]});
@@ -110,7 +111,12 @@ async function createQuickSearch(options={}){
    else if(text.startsWith('@')){mode='filter';results=[...type.options].filter(o=>o.value&&o.textContent.toLocaleLowerCase().includes(text.slice(1).trim().toLocaleLowerCase())).map(o=>({name:o.textContent,value:o.value,source:'Filter by type',mode:'filter'}));}
    else{
     if(text.startsWith('!')){term=text.slice(1);const actors=canvas?.tokens?.controlled?.length?canvas.tokens.controlled.map(t=>t.actor):[game.user.character];source=actors.filter(visible).flatMap(a=>(a.items?.contents||[]).filter(visible).map(d=>meta(d,{owned:true,source:a.name})));}
-    const requested=type.value;if(requested==='Contact')source=source.flatMap(r=>r.related?.length?[r,...r.related]:[r]);results=searchRows(source,term,{type:['NPC','Contact'].includes(requested)?'':requested,folder:folder.value,pack:pack.value,max:limit,allow:r=>permitted(r)&&(!options.restrictTypes||options.restrictTypes.includes(r.type))&&(requested!=='NPC'||r.type==='Actor'&&(String(game.settings.get(ID,'peopleNpcActorTypes')).split(',').map(t=>t.trim()).includes(r.subtype)||fromUuidSync(r.uuid)?.getFlag(ID,'worldProfile')?.category==='npc'))&&(requested!=='Contact'||r.type==='JournalEntry'&&fromUuidSync(r.uuid)?.getFlag(ID,'worldProfile')?.category==='contact')});
+    const names=rc14GmActorNames();
+    source=source.map(row=>{
+      const name=row.type==='Actor'&&!row.packId&&names[row.uuid.split('.')[1]];
+      return name&&name!==row.name?{...row,name,publicName:row.name,aliases:[...(row.aliases??[]),row.name]}:row;
+    });
+    const requested=type.value;if(requested==='Contact')source=source.flatMap(r=>r.related?.length?[r,...r.related]:[r]);results=searchRows(source,term,{type:['NPC','Contact'].includes(requested)?'':requested,folder:folder.value,pack:pack.value,max:limit,allow:r=>permitted(r)&&(!options.allow||options.allow(r))&&(!options.restrictTypes||options.restrictTypes.includes(r.type))&&(requested!=='NPC'||r.type==='Actor'&&(String(game.settings.get(ID,'peopleNpcActorTypes')).split(',').map(t=>t.trim()).includes(r.subtype)||fromUuidSync(r.uuid)?.getFlag(ID,'worldProfile')?.category==='npc'))&&(requested!=='Contact'||r.type==='JournalEntry'&&fromUuidSync(r.uuid)?.getFlag(ID,'worldProfile')?.category==='contact')});
    }
    selection=Math.min(selection,Math.max(0,results.length-1));root.querySelector('[data-status]').textContent=`${results.length} results · ${message}${context?' · Insert mode':''}`;
    list.innerHTML=results.map((row,i)=>{const available=availableActions(row);if(i===selection)actionIndex=Math.min(actionIndex,available.length-1);return `<article role="option" aria-selected="${i===selection}" data-row="${i}" class="${i===selection?'active':''}"><button type="button" draggable="${!row.mode}" data-pick="${i}"><strong>${esc(row.name)}</strong><small>${esc(row.type||'')} · ${esc(row.source)}${row.folder?' / '+esc(row.folder):''}</small></button><div class="at-qs-actions">${available.map((a,j)=>`<button type="button" data-do="${i}" data-action="${a.id}" class="${i===selection&&j===actionIndex?'chosen':''}">${esc(a.label)}</button>`).join('')}</div></article>`;}).join('')||'<p>No matching results.</p>';
@@ -153,6 +159,7 @@ for(const type of [...types,'JournalEntryPage','Folder'])for(const event of ['cr
 Hooks.on('updateCompendium',()=>{indexed=false;});
 Hooks.on('updateUser',()=>{if(!game.user?.isGM)void dialog?.close();else dialog?._quickSearchPaint?.();});
 Hooks.on('adventurersTomeVaultLockChanged',()=>dialog?._quickSearchPaint?.());
+Hooks.on('adventurersTomeRc14GmActorNamesChanged',()=>dialog?._quickSearchPaint?.());
 function sheetSearch(app,element){
  const actor=app.actor||app.document;if(!game.user?.isGM||actor?.documentName!=='Actor'||actor.pack||typeof app._onDrop!=='function')return;
  const root=element instanceof HTMLElement?element:element?.[0],header=root?.querySelector('.window-header');if(!header||header.querySelector('[data-at-quick-items]'))return;

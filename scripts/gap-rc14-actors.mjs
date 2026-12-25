@@ -224,7 +224,8 @@ export async function planRc14Actors(archive, reference, env, protectedProfiles 
       const role = roleFolders[data.system.role];
       folderPath = knownFolders.has(declared) ? declared : data.type === "monster" ? "Monsters/" + role : role;
     }
-    const gmName = protectedActor && typeof profile.name === "string" ? profile.name.trim() : "";
+    const gmName = (source?.id === row.sourceActorId && typeof source.name === "string" && source.name.trim()) ||
+      (typeof profile.name === "string" ? profile.name.trim() : "");
     const magic = !protectedActor && !noncombat ? bindRc14Magic(magicIndex,profile,row.sourceActorId) : null;
     const productionChange = !protectedActor ? production?.changes.get(row.profileId) : undefined;
     actors.push({profileId:profile.id, sourceActorId:row.sourceActorId, profilePath:row.path, document, artwork, protectedActor, saved, items, folderPath, gmName, magic, productionChange,
@@ -235,6 +236,24 @@ export async function planRc14Actors(archive, reference, env, protectedProfiles 
     profileId:row.profileId,sourceActorId:row.sourceActorId,name:row.name,status:"held",
     reason:"The bound profile is retired, quarantined or conflicts with an existing Actor identity."});
   return {actors, issues, retired, dispositions, production};
+}
+
+export async function collectRc14GmActorNames(archive, digest, getActor) {
+  const {manifest, json} = archive;
+  const [bindings, identity] = await Promise.all([
+    json(manifest.standardPlayContract.bindingIndex), json(manifest.sourceIdentityIndex)
+  ]);
+  const names = await Promise.all(bindings.records.map(async binding => {
+    if (binding.identityConflictQuarantine) return null;
+    const actorId = await rc14ActorId(manifest.id, binding.sourceActorId, digest);
+    if (!getActor(actorId)?.getFlag(ID, "gapStandardReference")) return null;
+    const path = identity.records[binding.sourceActorId];
+    if (!/^actors\/[a-z\d_-]+\.json$/.test(path ?? "")) return null;
+    const source = await json(path);
+    return source.id === binding.sourceActorId && typeof source.name === "string" && source.name.trim()
+      ? [actorId, source.name.trim()] : null;
+  }));
+  return Object.fromEntries(names.filter(Boolean));
 }
 
 export async function installRc14Actors(plan, env, title) {

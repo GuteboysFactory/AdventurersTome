@@ -161,7 +161,8 @@ export async function inspectRc14(archive) {
           stage.retainWorldState !== true) throw Error("An RC14 stage is missing or bound to another profile.");
       return stage;
     });
-    add("Profiles", {id: row.profileId, name: profile.name ?? profile.title ?? "Private NPC",
+    const sourceName = contentById.get(row.sourceActorId)?.name;
+    add("Profiles", {id: row.profileId, name: sourceName ?? profile.name ?? profile.title ?? "Private NPC",
       chapter: row.profileMode, raw: profile, extra: preparation, sourceActorId: row.sourceActorId, actions:profileActions.get(row.profileId) ?? [],
       stages,modes:modeByProfile.get(profile.id) ?? [],procedures:procedureByProfile.get(profile.id) ?? [],
       variants:(variantsByActor.get(row.sourceActorId) ?? []).filter(variant=>!stages.some(stage=>stage.id===variant.id)),
@@ -649,7 +650,14 @@ export async function openRc14Workspace(id) {
     }
     function list() {
       const term = search.value.toLowerCase().trim();
-      const filtered = model.rows.get(category.value).filter(row => [row.name, row.chapter, row.id].some(value => String(value ?? "").toLowerCase().includes(term)));
+      const filtered = model.rows.get(category.value).filter(row => {
+        const names = [row.name, row.chapter, row.id];
+        if (row.group === "Profiles") names.push(row.raw.name);
+        if (row.group === "Encounters") for (const participant of row.extra?.plannedRoster ?? row.raw.participants ?? []) {
+          names.push(model.profilesByActor.get(participant.sourceActorId ?? participant.actorId)?.name);
+        }
+        return names.some(value => String(value ?? "").toLowerCase().includes(term));
+      });
       count.textContent = filtered.length + " records";
       results.replaceChildren(...filtered.slice(0, limit).map(row => button(
         row.chapter ? row.name + " · " + row.chapter : row.name, () => renderDetail(row))));

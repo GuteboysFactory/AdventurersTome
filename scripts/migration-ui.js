@@ -318,7 +318,7 @@ import './migration-portraits.js';
           title: this.gapPreview.title, version: this.gapPreview.version, archiveRevision}, signal, env.progress);
         rememberRc14(entry.id, model);
         await saveRc14GmActorNames(Object.fromEntries(plan.actors.filter(row => row.gmName)
-          .map(row => [row.document._id, row.gmName])), signal);
+          .map(row => [row.document._id, row.gmName])), signal, entry.id);
         const actorReport = await installRc14Actors(plan, env, this.gapPreview.title);
         const standardNames = new Map(plan.actors.filter(row => !row.protectedActor).flatMap(({document}) => {
           const actor = game.actors.get(document._id);
