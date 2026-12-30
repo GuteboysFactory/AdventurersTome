@@ -1,7 +1,7 @@
 import {rc14ActorId} from "./gap-rc14-actors.mjs";
 import {applyRc14ManualClaim, knownStock} from "./gap-rc14-claims.mjs";
 import {previewGap, getGapAdventureSource} from "./gap-preview.mjs";
-import {rc14ArchiveAccess, rc14Archives, loadRc14Archive} from "./gap-rc14-archive.mjs";
+import {rc14ArchiveAccess, rc14Archives, rc14ActiveArchives, loadRc14Archive} from "./gap-rc14-archive.mjs";
 import {inspectRc14Coverage, rc14CastingDisposition} from "./gap-rc14-coverage.mjs";
 import {groupProduction} from "./gap-rc14-production.mjs";
 
@@ -253,7 +253,7 @@ export function rememberRc14(id, model) {
 async function findRc14ArtworkSource(actorId, protectedOnly = false) {
   assertPrivate();
   const digest = AdventurersTomeMigrationCore.digest;
-  for (const entry of rc14Archives().slice().reverse()) {
+  for (const entry of rc14ActiveArchives().reverse()) {
     let task = profileSources.get(entry.id);
     if (!task) {
       task = (async () => {
@@ -759,8 +759,21 @@ export async function openRc14Workspace(id) {
     const reset = () => {limit = 30; list();};
     category.onchange = reset; search.oninput = reset;
     more.onclick = () => {limit += 30; list();};
-    const artworkHook = Hooks.on("adventurersTomeRc14ArtworkChanged", () => {
-      if (rc14ArchiveAccess() && selected?.group === "Profiles") void renderDetail(selected).catch(error=>ui.notifications.error(error.message));
+    const artworkHook = Hooks.on("adventurersTomeRc14ArtworkChanged", active => {
+      if (!rc14ArchiveAccess()) return;
+      const current = active?.packId === entry.packId && cache.get(active.id);
+      if (current) {
+        model = current;
+        reset();
+      }
+      if (!selected || !current && selected.group !== "Profiles") return;
+      const refreshed = model.lookups.get(selected.group)?.get(selected.id);
+      if (refreshed) void renderDetail(refreshed).catch(error=>ui.notifications.error(error.message));
+      else {
+        selected = undefined;
+        if (mapURL) {URL.revokeObjectURL(mapURL); mapURL = undefined;}
+        detail.replaceChildren();
+      }
     });
     controller.signal.addEventListener("abort",()=>Hooks.off("adventurersTomeRc14ArtworkChanged",artworkHook),{once:true});
     list();

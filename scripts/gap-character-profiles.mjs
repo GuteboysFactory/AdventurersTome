@@ -95,7 +95,7 @@ export function gapCharacterProfileNotes(packId, {profile, fields, introductions
   ];
 }
 
-export function mergeGapCharacterProfileNotes(packId, notes, incoming) {
+export function mergeGapCharacterProfileNotes(packId, notes, incoming, {retainRetired = false, report = () => {}} = {}) {
   const pending = new Map(incoming.map(note => [note.id, note]));
   const updated = [];
   for (const note of notes) {
@@ -108,14 +108,21 @@ export function mergeGapCharacterProfileNotes(packId, notes, incoming) {
     }
     if (next) {
       pending.delete(note.id);
+      const local = note.title !== previous.sourceTitle || note.body !== previous.sourceBody;
+      const changed = next.title !== previous.sourceTitle || next.body !== previous.sourceBody;
+      report(note.id, local ? changed ? "conflict" : "local" : changed ? "updated" : "unchanged");
       const replaceBody = note.body === previous.sourceBody && note.body !== next.body;
-      updated.push({...note, gapCharacterProfile: next.gapCharacterProfile,
+      updated.push({...note, gapCharacterProfile: {...next.gapCharacterProfile,
+        ...(note.title !== previous.sourceTitle && {sourceTitle:previous.sourceTitle}),
+        ...(note.body !== previous.sourceBody && {sourceBody:previous.sourceBody})},
         title: note.title === previous.sourceTitle ? next.title : note.title,
         ...(replaceBody ? {body: next.body, richText: ""} : {})});
-    } else if (note.title !== previous.sourceTitle || note.body !== previous.sourceBody) {
+    } else if (retainRetired || note.title !== previous.sourceTitle || note.body !== previous.sourceBody) {
+      report(note.id,"retired");
       updated.push({...note, gapCharacterProfile: {...previous, retired: true}});
     }
   }
+  for (const id of pending.keys()) report(id,"created");
   return [...updated, ...pending.values()];
 }
 

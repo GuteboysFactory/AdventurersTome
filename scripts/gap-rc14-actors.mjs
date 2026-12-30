@@ -270,8 +270,20 @@ export async function installRc14Actors(plan, env, title) {
       parent = folders.get(key);
     }
   }
-  const report = {created:0, reused:0, upgraded:0, moved:0, items:0, protected:0, retired:plan.retired, issues:[...plan.issues], tokenArtwork:new Map()};
+  const report = {created:0, reused:0, upgraded:0, moved:0, items:0, protected:0, retired:plan.retired,
+    issues:[...plan.issues], tokenArtwork:new Map(), artwork:[]};
   const pending = [], resolvedItems = new Map(), createdItems = new Set();
+  const managedArtwork = new Map();
+  for (const {saved,artwork,protectedActor} of plan.actors) {
+    if (!saved || protectedActor || !env.isRc14ProjectedImage) continue;
+    for (const [purpose,path] of [["portrait",saved.img],["token",saved.prototypeToken?.texture?.src]]) {
+      if (!artwork[purpose] || !env.isRc14ProjectedImage(path)) continue;
+      const key = purpose + ":" + path;
+      const references = managedArtwork.get(key) ?? new Map();
+      references.set(artwork[purpose].sha256,artwork[purpose]);
+      managedArtwork.set(key,references);
+    }
+  }
   const spellOutcomes = new Map();
   function recordSpells(outcomes, actor) {
     const spells = actor.getFlag(SID,"spells26") ?? [];
@@ -302,6 +314,10 @@ export async function installRc14Actors(plan, env, title) {
           resolvedItems.set(item._id,item._id); createdItems.add(item._id);
         }
         if (row.magic) recordSpells(row.magic,candidate);
+        for (const [purpose,binding] of Object.entries(row.artwork)) {
+          report.artwork.push({sourceActorId:row.sourceActorId,purpose,sourcePath:binding.sourcePath,
+            sha256:binding.sha256,status:"created"});
+        }
         report.created++;
         if (row.protectedActor) report.protected++;
       } catch (error) {
@@ -319,6 +335,10 @@ export async function installRc14Actors(plan, env, title) {
     try {
       const current = {portrait:saved?.img, token:saved?.prototypeToken?.texture?.src};
       const selected = {portrait:isDefault(current.portrait), token:isDefault(current.token)};
+      const previous = saved && !entry.protectedActor && env.previousRc14Artwork ?
+        await env.previousRc14Artwork(entry.sourceActorId) : {};
+      const repair = new Set();
+      const matched = new Set();
       if (saved && !entry.protectedActor && artwork.token && env.renderLegacyRc14Artwork &&
           (["portrait","token"].some(purpose=>!selected[purpose] && env.isRc14ProjectedImage(current[purpose])))) {
         const old = await env.renderLegacyRc14Artwork({token:artwork.token}, {token:true});
@@ -333,7 +353,6 @@ export async function installRc14Actors(plan, env, title) {
         }
       }
       if (saved && !entry.protectedActor && env.previousRc14Artwork) {
-        const previous = await env.previousRc14Artwork(entry.sourceActorId);
         const comparison = Object.fromEntries(Object.keys(artwork).map(purpose => [purpose,
           Boolean(!selected[purpose] && previous[purpose] && previous[purpose].sha256 !== artwork[purpose].sha256 &&
             env.isRc14ProjectedImage(current[purpose]))]));
@@ -346,14 +365,50 @@ export async function installRc14Actors(plan, env, title) {
             const previousToken = await env.renderPreviousRc14Artwork(previous, {token:true}, false);
             selected.token = await env.matchesRc14ProjectedImage(current.token, previousToken.token);
           }
+          const confirm = Object.fromEntries(Object.keys(comparison).map(purpose=>[purpose,comparison[purpose]&&!selected[purpose]]));
+          const incoming = await env.prepareGapReferenceImages(artwork,confirm);
+          for (const [purpose,expected] of Object.entries(incoming)) {
+            if (await env.matchesRc14ProjectedImage(current[purpose],expected)) matched.add(purpose);
+          }
+        }
+      }
+      if (saved && env.matchesRc14ProjectedImage) for (const [purpose, binding] of Object.entries(artwork)) {
+        const shared = managedArtwork.get(purpose + ":" + current[purpose]);
+        if (selected[purpose] || !shared || shared.size < 2) continue;
+        const projected = await env.prepareGapReferenceImages({[purpose]:binding},{[purpose]:true});
+        if (await env.matchesRc14ProjectedImage(current[purpose],projected[purpose])) {
+          matched.add(purpose);
+          continue;
+        }
+        for (const [sha, donor] of shared) {
+          if (sha === binding.sha256) continue;
+          const other = await env.prepareGapReferenceImages({[purpose]:donor},{[purpose]:true});
+          if (!await env.matchesRc14ProjectedImage(current[purpose],other[purpose])) continue;
+          selected[purpose] = true;
+          repair.add(purpose);
+          break;
         }
       }
       const config = await env.prepareGapReferenceImages(artwork, selected);
       if (saved && env.matchesRc14ProjectedImage) for (const purpose of Object.keys(config)) {
         if (env.isRc14ProjectedImage(current[purpose]) && await env.matchesRc14ProjectedImage(current[purpose],config[purpose])) {
+          matched.add(purpose);
           delete config[purpose];
         }
       }
+      if (saved && env.persistRc14ProjectedImage) for (const [purpose,image] of Object.entries(config)) {
+        config[purpose] = await env.persistRc14ProjectedImage(purpose,image);
+      }
+      const recordArtwork = () => {
+        for (const [purpose,binding] of Object.entries(artwork)) {
+          const sourceChanged = previous[purpose] && previous[purpose].sha256 !== binding.sha256;
+          report.artwork.push({sourceActorId:entry.sourceActorId,purpose,sourcePath:binding.sourcePath,sha256:binding.sha256,
+            status:config[purpose] ? "updated" :
+              matched.has(purpose) || !sourceChanged && env.isRc14ProjectedImage?.(current[purpose]) ? "retained" :
+                sourceChanged ? "conflict" : "local",
+            ...(repair.has(purpose) && {reason:"Shared import image matched the approved projection for a different source Actor."})});
+        }
+      };
       check();
       if (saved) {
         const upgrade = entry.wasPlaceholder && !entry.protectedActor;
@@ -392,6 +447,7 @@ export async function installRc14Actors(plan, env, title) {
         }
         if (entry.protectedActor && !saved.getFlag(ID,"gapRc14ProtectionSelected")) changes["flags."+ID+".gapRc14ProtectionSelected"] = true;
         if (Object.keys(changes).length) await saved.update(changes);
+        recordArtwork();
         if (config.token && current.token !== saved.prototypeToken?.texture?.src) {
           report.tokenArtwork.set(saved.id,{before:current.token,after:saved.prototypeToken.texture.src});
         }
@@ -467,7 +523,8 @@ export async function installRc14Actors(plan, env, title) {
           env.validateActor(fresh);
         }
         check();
-        pending.push({document:fresh, protectedActor:entry.protectedActor, magic:magic?.outcomes});
+        pending.push({document:fresh, protectedActor:entry.protectedActor, magic:magic?.outcomes,
+          sourceActorId:entry.sourceActorId,artwork});
         if (pending.length >= 8) await flush();
       }
     } catch (error) {

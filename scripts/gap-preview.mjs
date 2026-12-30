@@ -144,7 +144,8 @@ export async function previewGap(file, {systemId, digest, signal} = {}) {
     signal?.throwIfAborted();
     reviewedSources.set(preview, {projectionRequired: true, reference, ...(frozenManifest && {
       archive: {file, manifest: frozenManifest, json: readProjectionJson, read, paths: [...files.keys()],
-        checksumPaths: [...checksums.keys()]}
+        checksumPaths: [...checksums.keys()], checksum: path => checksums.get(path)?.sha256,
+        sha256:preview.archiveSha256}
     })});
     return preview;
   }

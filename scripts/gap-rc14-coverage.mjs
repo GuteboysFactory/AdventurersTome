@@ -2,6 +2,49 @@ import {isRc14StandardSpell} from "./gap-rc14-magic.mjs";
 
 const classification = (status, reason, records) => records.map(({id}) => ({id, status, reason}));
 
+const canonical = value => JSON.stringify(value, (key, node) =>
+  node && typeof node === "object" && !Array.isArray(node)
+    ? Object.fromEntries(Object.keys(node).sort().map(key => [key, node[key]])) : node);
+
+function sourceGroups(model) {
+  const {archive, rows, chapters} = model;
+  const groups = new Map([...rows].map(([group, entries]) => [group, new Map(entries.map(({id,path,...row}) =>
+    [id,path ? archive.checksum(path) : canonical(row)]))]));
+  groups.set("Chapters", new Map(chapters.map(row=>[row.id,canonical(row)])));
+  const assets = new Map();
+  for (const {path,destination} of model.coverage.files) {
+    if (path === "checksums.json") continue;
+    const category = /\.(?:webp|png|jpe?g)$/i.test(path) ? "Image files" : "Archive files";
+    if (!assets.has(category)) assets.set(category,new Map());
+    const checksum = archive.checksum(path) ?? archive.sha256;
+    assets.get(category).set(path,canonical({destination,checksum}));
+  }
+  for (const [category, entries] of assets) groups.set(category,entries);
+  return groups;
+}
+
+export function reconcileAdventureSource(model, prior) {
+  const next = sourceGroups(model);
+  const previous = prior === model ? next : prior ? sourceGroups(prior) : new Map();
+  const categories = [];
+  for (const category of new Set([...next.keys(),...previous.keys()])) {
+    const incoming = next.get(category) ?? new Map(), installed = previous.get(category) ?? new Map();
+    const counts = {created:0,updated:0,unchanged:0,retired:0};
+    const records = [];
+    for (const [id, source] of incoming) {
+      const status = !installed.has(id) ? "created" : installed.get(id) === source ? "unchanged" : "updated";
+      counts[status]++;
+      records.push({id,status});
+    }
+    for (const id of installed.keys()) if (!incoming.has(id)) {
+      counts.retired++;
+      records.push({id,status:"retired",reason:"The prior archive is retained. No world document was removed."});
+    }
+    categories.push({category,inPackage:incoming.size,...counts,records});
+  }
+  return {previousSha256:prior?.archive.sha256 ?? null,categories};
+}
+
 export function rc14CastingDisposition(card) {
   if (card.recipe?.manualEnergy === "acid" || card.disposition === "approved-design-manual-acid-precommit-only") return {
     status:"needs-genesys", reason:"The reviewed recipe requires an Acid check before committing the roll. Keep the written procedure until then."
@@ -109,7 +152,7 @@ export function inspectRc14Coverage({archive, rows, known, chapters, assets, loc
   const indexedAssetsMissing = assets.filter(({path}) => !archiveEntries.has(path)).map(({id, path}) => ({id, path}));
   if (indexedAssetsMissing.length) issues.push("Some asset-index paths are absent from the archive.");
   return {
-    packId:manifest.id, version:manifest.packVersion, fileCount:paths.length, expectedFiles:manifest.fileCount,
+    packId:manifest.id, version:manifest.packVersion, sha256:archive.sha256, fileCount:paths.length, expectedFiles:manifest.fileCount,
     registeredFiles:signedEntries.size, manifestCounts:declared, checks, files, records, indexedAssetsMissing, issues,
     mechanicsPending:records.casting.filter(row => row.status === "needs-genesys").length,
     scenes:{status:"not-supplied", reason:"The package contains GM-only reference maps. Foundry scenes and token placement require a separate approved Scene source or external map binding."}
@@ -145,6 +188,15 @@ export function completeRc14Coverage(coverage, actorReport, vaultReport, actorPl
     return {...row, rank, status:rank > 0 ? "native" : "not-imported",
       reason:rank > 0 ? row.reason : "The reviewed skill rank is absent from the installed Actor."};
   }) ?? [];
+  const categories = [
+    {label:"Actor artwork",records:actorReport.artwork ?? []},
+    {label:"Private NPC notes",records:vaultReport.reconciliation ?? []}
+  ].map(({label,records})=>({label,
+    local:records.filter(row=>row.status==="local").length,
+    conflicts:records.filter(row=>row.status==="conflict").length,
+    updated:records.filter(row=>row.status==="updated").length,
+    created:records.filter(row=>row.status==="created").length,
+    retired:records.filter(row=>row.status==="retired").length}));
   return {
     ...coverage,
     native:{standardActors:actors.filter(row => row.status === "native").length, itemsAdded:actorReport.items,
@@ -153,8 +205,9 @@ export function completeRc14Coverage(coverage, actorReport, vaultReport, actorPl
     spellsNotImported:casting.filter(row => row.status === "not-imported").length,
     mechanicsPending:casting.filter(row => row.status === "needs-genesys").length,
     protectedActors:actorReport.protected, retiredProfiles:actorReport.retired,
-    records:{...coverage.records, actors, casting, skillChanges, attacks:actorReport.attackInventory?.records ?? []},
-    privateVault:{actors:vaultReport.actors, notes:vaultReport.notes},
+    records:{...coverage.records, actors, casting, skillChanges, attacks:actorReport.attackInventory?.records ?? [],
+      artwork:actorReport.artwork,characterNotes:vaultReport.reconciliation},
+    privateVault:{actors:vaultReport.actors, notes:vaultReport.notes}, localReview:categories,
     issues:[...coverage.issues, ...actorReport.issues.map(row => `${row.name}: ${row.reason}`), ...vaultReport.issues,
       ...(referenceIssue ? [referenceIssue] : [])]
   };

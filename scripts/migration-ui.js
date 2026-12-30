@@ -278,53 +278,103 @@ import './migration-portraits.js';
         const {installGapReference} = await import("./gap-projection-import.mjs");
         const {planRc14Actors, installRc14Actors, readRc14ArtworkBindings} = await import("./gap-rc14-actors.mjs");
         const {inspectRc14, rememberRc14, prepareRc14ProjectionImages} = await import("./gap-rc14-workspace.mjs");
-        const {completeRc14Coverage} = await import("./gap-rc14-coverage.mjs");
-        const {saveRc14Archive, saveRc14GmActorNames, rc14Archives, loadRc14Archive} = await import("./gap-rc14-archive.mjs");
+        const {completeRc14Coverage, reconcileAdventureSource} = await import("./gap-rc14-coverage.mjs");
+        const {saveRc14Archive, saveRc14GmActorNames, rc14Archives, rc14ActiveArchives, activateRc14Archive,
+          compareAdventureRevisions, loadRc14Archive} = await import("./gap-rc14-archive.mjs");
         const {planRc14Vault, saveRc14Vault} = await import("./gap-rc14-vault.mjs");
         const source = getGapAdventureSource(this.gapPreview), env = this.gapInstallEnv(signal);
         if (!source?.archive || !env.canWriteGapReference()) throw Error("Open Private Vault as the active GM before importing RC14.");
+        const {id:packId, title, version, archiveRevision, archiveSha256} = this.gapPreview;
+        const metadata = {packId,title,version,archiveRevision,sha256:archiveSha256};
+        const current = rc14ActiveArchives().find(row=>row.packId===packId);
+        if (current && compareAdventureRevisions(current,metadata) > 0) {
+          throw Error("A newer package is already active. Import that version to update this campaign.");
+        }
         const model = await inspectRc14(source.archive);
         const plan = await planRc14Actors(source.archive, source.reference, env, protectedProfiles);
         const privatePlan = await planRc14Vault(source.archive, plan, env.digest);
-        const archiveRevision = this.gapPreview.archiveRevision;
         const {earlierRc14ArchiveRevisions} = await import("./gap-projection-import.mjs");
-        const savedArchives = rc14Archives().filter(row=>row.packId===this.gapPreview.id&&row.version===this.gapPreview.version);
+        const savedArchives = rc14Archives().filter(row=>row.packId===packId&&row.version===version&&!row.pending);
         const previous = earlierRc14ArchiveRevisions(archiveRevision)
           .map(revision=>savedArchives.find(row=>row.archiveRevision===revision)).find(Boolean);
+        const {previewGap} = await import("./gap-preview.mjs");
+        const loadSource = async entry => {
+          const file = await loadRc14Archive(entry.id, signal);
+          const preview = await previewGap(file, {systemId:game.system.id,digest:env.digest,signal});
+          const archive = getGapAdventureSource(preview)?.archive;
+          if (!archive) throw Error("Tome could not verify the previously installed adventure.");
+          return archive;
+        };
+        let prior;
         if (previous) {
           env.progress("Reading previously imported artwork…");
-          const {previewGap} = await import("./gap-preview.mjs");
-          const priorFile = await loadRc14Archive(previous.id, signal);
-          const priorPreview = await previewGap(priorFile, {systemId:game.system.id, digest:env.digest, signal});
-          const prior = getGapAdventureSource(priorPreview)?.archive;
-          if (!prior) throw Error("Tome could not verify the previous RC14 archive for the artwork update.");
+          prior = await loadSource(previous);
           env.previousRc14Artwork = await readRc14ArtworkBindings(prior);
           env.renderPreviousRc14Artwork = (bindings, selected, legacy) =>
             prepareRc14ProjectionImages(prior, bindings, selected, env.digest, env.canWrite, legacy);
+        }
+        const previousModel = !current ? null : compareAdventureRevisions(current,metadata) === 0 ? model :
+          await inspectRc14(current.id === previous?.id ? prior : await loadSource(current));
+        const reconciliation = reconcileAdventureSource(model,previousModel);
+        const noteBaseline = previousModel === model ? prior ?? model.archive : previousModel?.archive;
+        let previousPrivatePlan;
+        if (noteBaseline === model.archive) previousPrivatePlan = privatePlan;
+        else if (noteBaseline) {
+          const bindings = await noteBaseline.json(noteBaseline.manifest.standardPlayContract.bindingIndex);
+          const paths = new Map(bindings.records.map(row=>[row.sourceActorId,row.path]));
+          previousPrivatePlan = await planRc14Vault(noteBaseline,{
+            actors:plan.actors.flatMap(actor=>{
+              const profilePath = paths.get(actor.sourceActorId);
+              return profilePath ? [{...actor,profilePath}] : [];
+            })
+          },env.digest);
         }
         env.renderLegacyRc14Artwork = (bindings, selected) =>
           prepareRc14ProjectionImages(source.archive, bindings, selected, env.digest, env.canWrite, true);
         const assetRoot = "worlds/" + game.world.id + "/assets/actors/";
         env.isRc14ProjectedImage = path => Boolean(path && (path.startsWith("data:image/webp;base64,") ||
-          (path.startsWith(assetRoot) && /^(?:img|prototypeToken-texture-src)-[\w-]+\.webp$/.test(path.slice(assetRoot.length)))));
+          (path.startsWith(assetRoot) && /^(?:(?:img|prototypeToken-texture-src)-[\w-]+|[a-zA-Z0-9]{16}-(?:img|prototypeToken-texture-src))\.webp$/.test(path.slice(assetRoot.length)))));
+        const projectedBytes = image => Uint8Array.from(atob(image.split(",")[1]), character => character.charCodeAt(0));
+        if (game.release.generation === 13) {
+          let folderReady;
+          env.persistRc14ProjectedImage = async (purpose, image) => {
+            signal.throwIfAborted();
+            if (!env.canWriteGapReference()) throw Error("The GM or Vault session changed.");
+            const picker = foundry.applications.apps.FilePicker.implementation;
+            const bytes = projectedBytes(image);
+            const field = purpose === "portrait" ? "img" : "prototypeToken-texture-src";
+            const name = field + "-tome-gap-" + await env.digest(bytes) + ".webp";
+            const folder = assetRoot.slice(0,-1);
+            folderReady ??= (async () => {
+              const parent = folder.slice(0,folder.lastIndexOf("/"));
+              for (const path of [parent,folder]) {
+                const exists = await picker.browse("data",path).then(result=>!result.error,()=>false);
+                if (!exists) {
+                  const created = await picker.createDirectory("data",path);
+                  if (created?.error) throw Error(created.error);
+                }
+              }
+            })();
+            await folderReady;
+            if (!env.canWriteGapReference()) throw Error("The GM or Vault session changed.");
+            const result = await picker.upload("data",folder,new File([bytes],name,{type:"image/webp"}),{},{notify:false});
+            if (result?.error || result?.path !== assetRoot + name) throw Error("The updated Actor image could not be saved.");
+            return result.path;
+          };
+        }
         env.matchesRc14ProjectedImage = async (path, expected) => {
           if (path.startsWith("data:")) return path === expected;
           signal.throwIfAborted();
           if (!env.canWriteGapReference()) throw Error("The GM or Vault session changed.");
-          const response = await fetch(foundry.utils.getRoute(path), {signal, credentials:"same-origin"});
+          const response = await fetch(foundry.utils.getRoute(path), {signal, credentials:"same-origin",cache:"no-store"});
           if (!response.ok) return false;
           const bytes = new Uint8Array(await response.arrayBuffer());
-          const priorBytes = Uint8Array.from(atob(expected.split(",")[1]), character => character.charCodeAt(0));
+          const priorBytes = projectedBytes(expected);
           return bytes.length === priorBytes.length && bytes.every((byte, index) => byte === priorBytes[index]);
         };
         signal.throwIfAborted();
-        const {entry, reused} = await saveRc14Archive(source.archive.file, {packId: this.gapPreview.id,
-          title: this.gapPreview.title, version: this.gapPreview.version, archiveRevision}, signal, env.progress);
-        rememberRc14(entry.id, model);
-        await saveRc14GmActorNames(Object.fromEntries(plan.actors.filter(row => row.gmName)
-          .map(row => [row.document._id, row.gmName])), signal, entry.id);
+        const {entry, reused} = await saveRc14Archive(source.archive.file, metadata, signal, env.progress);
         const actorReport = await installRc14Actors(plan, env, this.gapPreview.title);
-        Hooks.callAll("adventurersTomeRc14ArtworkChanged");
         const standardNames = new Map(plan.actors.filter(row => !row.protectedActor).flatMap(({document}) => {
           const actor = game.actors.get(document._id);
           return actor?.getFlag(ID,"gapStandardReference") === document.flags[ID].gapStandardReference &&
@@ -346,23 +396,32 @@ import './migration-portraits.js';
           await scene.updateEmbeddedDocuments("Token",tokenUpdates);
         }
         env.progress("Linking private profiles and references to Actors…");
-        const vaultReport = await saveRc14Vault(this.gapPreview.id, privatePlan, env, api()?.privateVault);
+        const vaultReport = await saveRc14Vault(packId, privatePlan, env, api()?.privateVault, previousPrivatePlan);
         let actorIssue = "";
         try {
           await installGapReference(source.reference, this.gapPreview.id, env);
         } catch (error) {
           actorIssue = error.message;
         }
-        const coverage = completeRc14Coverage(model.coverage, actorReport, vaultReport, plan, id => game.actors.get(id), actorIssue);
+        const coverage = completeRc14Coverage({...model.coverage,reconciliation}, actorReport, vaultReport, plan,
+          id => game.actors.get(id), actorIssue);
+        const active = !actorIssue && !actorReport.issues.length && !coverage.spellsNotImported && !vaultReport.issues.length;
+        if (active) {
+          await saveRc14GmActorNames(Object.fromEntries(plan.actors.filter(row => row.gmName)
+            .map(row => [row.document._id,row.gmName])),signal,entry.id);
+          await activateRc14Archive(entry,signal);
+          rememberRc14(entry.id,model);
+          Hooks.callAll("adventurersTomeRc14ArtworkChanged",{id:entry.id,packId});
+        }
         this.gapFull = {id: entry.id, reused, chapters: model.chapters.length, encounters: model.encounterCount,
           areas: model.areaCount, maps: model.mapCount, profiles: model.profileCount, rewards: model.rewardCount,
-          actorIssue, actorReport, vaultReport, coverage};
+          active, actorIssue, actorReport, vaultReport, coverage};
       });
     }
 
     async openRc14Archive() {
       gm();
-      if (!this.gapFull?.id) return;
+      if (!this.gapFull?.active) return;
       const {openRc14Workspace} = await import("./gap-rc14-workspace.mjs");
       const workspace = await openRc14Workspace(this.gapFull.id);
       await this.minimize();

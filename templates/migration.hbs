@@ -31,7 +31,7 @@
       </details>{{/if}}
       <button type="button" class="at-migration-primary" data-action="importRc14Archive" {{#if busy}}disabled{{/if}}>Import Adventure</button>
       {{#if busy}}<p data-gap-progress role="status">Checking RC14 and saving the private adventure…</p>{{/if}}
-      {{#if gapFull}}<p role="status">{{#if gapFull.reused}}Adventure already installed{{else}}Adventure installed{{/if}} · {{gapFull.chapters}} chapters · {{gapFull.encounters}} encounter plans · {{gapFull.areas}} areas · {{gapFull.maps}} GM maps · {{gapFull.profiles}} profiles · {{gapFull.rewards}} reward plans.</p>
+      {{#if gapFull}}<p role="status">{{#if gapFull.active}}Adventure active in Tome{{else}}Import incomplete. See the receipt for details{{/if}} · {{gapFull.chapters}} chapters · {{gapFull.encounters}} encounter plans · {{gapFull.areas}} areas · {{gapFull.maps}} GM maps · {{gapFull.profiles}} profiles · {{gapFull.rewards}} reward plans.</p>
       <p>{{gapFull.actorReport.created}} Actors created · {{gapFull.actorReport.reused}} preserved · {{gapFull.actorReport.items}} Items added · {{gapFull.actorReport.protected}} protected Actors · {{gapFull.actorReport.retired}} retired or held references{{#if gapFull.actorReport.upgraded}} · {{gapFull.actorReport.upgraded}} upgraded to Standard{{/if}}{{#if gapFull.actorReport.moved}} · {{gapFull.actorReport.moved}} moved to adventure folders{{/if}}.</p>
       {{#if gapFull.actorIssue}}<p class="at-migration-notice">{{gapFull.actorIssue}}</p>{{/if}}
       {{#if gapFull.vaultReport}}<p>{{gapFull.vaultReport.actors}} Actors linked to {{gapFull.vaultReport.notes}} Private Vault records.</p>
@@ -39,18 +39,29 @@
       {{#if gapFull.coverage}}
       <details>
         <summary>Manifest coverage · {{gapFull.coverage.issues.length}} issues</summary>
+        <p>Package {{gapFull.coverage.version}} · SHA-256 <code>{{gapFull.coverage.sha256}}</code></p>
         <p>{{gapFull.coverage.fileCount}} of {{gapFull.coverage.expectedFiles}} archive files · {{gapFull.coverage.native.standardActors}} playable Standard Actors · {{gapFull.coverage.native.attacks}} native attack records.</p>
         <p>{{gapFull.coverage.native.spells}} recipes in Genesys spellbooks · {{gapFull.coverage.spellsNotImported}} Standard spells could not be installed · {{gapFull.coverage.mechanicsPending}} manual or private casting records need Genesys runtime support.</p>
         <p>{{gapFull.coverage.records.itemDefinitions.length}} source Item drafts retained for reference.</p>
         <p>{{gapFull.coverage.scenes.reason}}</p>
         <ul>{{#each gapFull.coverage.checks}}<li>{{category}} · {{found}} of {{expected}} · {{destination}}</li>{{/each}}</ul>
+        <table>
+          <caption>Changes to source content</caption>
+          <thead><tr><th>Content</th><th>In GAP</th><th>New</th><th>Updated</th><th>Unchanged</th><th>Retired</th></tr></thead>
+          <tbody>{{#each gapFull.coverage.reconciliation.categories}}
+            <tr><td>{{category}}</td><td>{{inPackage}}</td><td>{{created}}</td><td>{{updated}}</td><td>{{unchanged}}</td><td>{{retired}}</td></tr>
+          {{/each}}</tbody>
+        </table>
+        <ul>{{#each gapFull.coverage.localReview}}
+          <li>{{label}} · {{created}} new · {{updated}} updated · {{local}} local changes preserved · {{conflicts}} conflicts preserved for review · {{retired}} retired</li>
+        {{/each}}</ul>
         {{#each gapFull.coverage.issues}}<p class="at-migration-notice">{{this}}</p>{{/each}}
       </details>
       <button type="button" data-action="downloadRc14Coverage">Download GM import coverage</button>
       {{/if}}
       {{#if gapFull.actorReport.attackInventory}}<button type="button" data-action="downloadRc14Attacks">Download GM attack reconciliation ({{gapFull.actorReport.attackInventory.records.length}} rows)</button>{{/if}}
       {{#if gapFull.actorReport.issues.length}}<details><summary>{{gapFull.actorReport.issues.length}} Actor import issues</summary>{{#each gapFull.actorReport.issues}}<p>{{name}} · {{reason}}</p>{{/each}}</details>{{/if}}
-      <button type="button" data-action="openRc14Archive">Open RC14 in Tome</button>{{/if}}
+      {{#if gapFull.active}}<button type="button" data-action="openRc14Archive">Open RC14 in Tome</button>{{/if}}{{/if}}
       {{else}}
       <p class="at-migration-notice" role="status">{{#if gapPreview.archiveMismatch}}This GAP file does not match an RC14 archive supported by this Tome version.{{else}}Full installation is blocked for {{gapPreview.projectionContract}}. This package needs its Standard and Protected import rules.{{/if}}</p>
       {{#if gapPreview.referenceReady}}

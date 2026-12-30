@@ -46,9 +46,37 @@ export async function planRc14Vault(archive, actorPlan, digest) {
   return {updates,issues:profiles.issues};
 }
 
-export async function saveRc14Vault(packId, plan, env, vault) {
+export function reconcileRc14ReferenceNotes(current, incoming, prior, report) {
+  const pending = new Map(incoming.map(note=>[note.id,note]));
+  const referenceData = ({title,body,gapAttack,gapTalent}) => JSON.stringify([title,body,gapAttack,gapTalent]);
+  const merged = current.map(note => {
+    const next = pending.get(note.id);
+    const previous = prior.get(note.id);
+    if (!next) {
+      if (previous) report(note.id,"retired");
+      return note;
+    }
+    pending.delete(note.id);
+    if (referenceData(note) === referenceData(next)) {
+      report(note.id,"unchanged");
+      return note;
+    }
+    if (previous && referenceData(note) === referenceData(previous) && !note.richText) {
+      report(note.id,"updated");
+      return {...note,...next,status:note.status,richText:""};
+    }
+    report(note.id,previous && referenceData(next) === referenceData(previous) ? "local" : "conflict");
+    return note;
+  });
+  for (const id of pending.keys()) report(id,"created");
+  return [...merged,...pending.values()];
+}
+
+export async function saveRc14Vault(packId, plan, env, vault, previousPlan) {
   if (!env.canWriteGapReference() || !vault?.allowed()) throw Error("Open Private Vault before linking the RC14 profiles.");
   const updates = [];
+  const reconciliation = [];
+  const previous = new Map(previousPlan?.updates.map(({id,references})=>[id,new Map(references.map(note=>[note.id,note]))]));
   let notes = 0;
   for (const {id,mark,character,references} of plan.updates) {
     const source = env.get("Actor",id);
@@ -56,12 +84,12 @@ export async function saveRc14Vault(packId, plan, env, vault) {
     notes += character.length + references.length;
     updates.push({source,update(current) {
       if (!env.canWriteGapReference()) throw Error("The GM or Vault session changed.");
-      const merged = character.length ? mergeGapCharacterProfileNotes(packId,current,character) : current;
-      const byId = new Set(merged.map(note => note.id));
-      return [...merged,...references.filter(note => !byId.has(note.id))];
+      const report = (sourceId,status)=>reconciliation.push({actorId:id,sourceId,status});
+      const merged = mergeGapCharacterProfileNotes(packId,current,character,{retainRetired:true,report});
+      return reconcileRc14ReferenceNotes(merged,references,previous.get(id) ?? new Map(),report);
     }});
   }
   const result = await vault.saveNotesBatch(updates);
-  return {actors:updates.length,notes,issues:[...plan.issues,
+  return {actors:updates.length,notes,reconciliation,issues:[...plan.issues,
     ...(!result.legacySynced ? ["Private Vault saved the profiles. GM Notebook synchronization needs to be retried."] : [])]};
 }

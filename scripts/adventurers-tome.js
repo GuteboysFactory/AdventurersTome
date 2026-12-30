@@ -6254,7 +6254,7 @@ class AdventurersTomeApp extends HandlebarsApplicationMixin(ApplicationV2) {
       isPlayerSignals: this.activeTab === "campaignToolsSignals" && game.user.isGM,
       canUseAdventures: game.user.isGM && game.system.id === "genesys-vtt",
       hasRc14Library: game.user.isGM && game.system.id === "genesys-vtt" && this.activeTab === "campaignToolsAdventures" &&
-        (await import("./gap-rc14-archive.mjs")).rc14Archives().length > 0,
+        (await import("./gap-rc14-archive.mjs")).rc14ActiveArchives().length > 0,
       isCampaignToolsAdventures: game.user.isGM && game.system.id === "genesys-vtt" && this.activeTab === "campaignToolsAdventures",
       adventureWorkspace: game.user.isGM && game.system.id === "genesys-vtt" && this.activeTab === "campaignToolsAdventures"
         ? (await import("./gap-workspace.mjs")).readAdventureWorkspace(game, this.activeAdventureEncounterId, undefined,
@@ -7293,8 +7293,8 @@ class AdventurersTomeApp extends HandlebarsApplicationMixin(ApplicationV2) {
   static async _onOpenRc14Library() {
     if (!game.user.isGM || game.system.id !== "genesys-vtt") return;
     try {
-      const {rc14Archives} = await import("./gap-rc14-archive.mjs");
-      const entry = rc14Archives().at(-1);
+      const {rc14ActiveArchives} = await import("./gap-rc14-archive.mjs");
+      const entry = rc14ActiveArchives().at(-1);
       if (!entry) throw Error("Unlock Private Vault and import RC14 first.");
       return await (await import("./gap-rc14-workspace.mjs")).openRc14Workspace(entry.id);
     } catch (error) {

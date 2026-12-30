@@ -47,6 +47,7 @@ export async function previewGapProjection(manifest, file, json, digest) {
     return {preview};
   }
   if (release !== manifest.packVersion) preview.archiveRevision = release;
+  preview.archiveSha256 = frozenReleases.get(release)[1];
   const contract = manifest.standardPlayContract;
   const [bindings, preparations, encounters, reveals] = await Promise.all([
     json(contract.bindingIndex), json(manifest.rc14ReleaseContract.privateIndexes["profile-preparation"]),

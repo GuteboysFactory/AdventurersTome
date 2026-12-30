@@ -1,3 +1,5 @@
+import {earlierRc14ArchiveRevisions} from "./gap-projection-import.mjs";
+
 const ID = "adventurers-tome";
 const keyName = "gapRc14ArchivesV1";
 const actorNamesKey = "gapRc14GmActorNamesV1";
@@ -31,6 +33,46 @@ export function rc14Archives() {
   return rc14ArchiveAccess() ? JSON.parse(vault().get(keyName)).archives ?? [] : [];
 }
 
+export function compareAdventureRevisions(left, right) {
+  const versionOrder = left.version.localeCompare(right.version, "en", {numeric:true});
+  if (versionOrder) return versionOrder;
+  if (earlierRc14ArchiveRevisions(left.archiveRevision).includes(right.archiveRevision)) return 1;
+  if (earlierRc14ArchiveRevisions(right.archiveRevision).includes(left.archiveRevision)) return -1;
+  return 0;
+}
+
+export function activeAdventureEntries(registry) {
+  const entries = new Map();
+  for (const row of registry.archives ?? []) {
+    const activeId = Object.hasOwn(registry.activeByPack ?? {}, row.packId) ? registry.activeByPack[row.packId] : undefined;
+    if (activeId ? row.id !== activeId : row.pending) continue;
+    const current = entries.get(row.packId);
+    if (!current || compareAdventureRevisions(row, current) >= 0) entries.set(row.packId, row);
+  }
+  const lastId = registry.lastActiveId;
+  return [...entries.values()].sort((a,b) => Number(a.id === lastId) - Number(b.id === lastId));
+}
+
+export function rc14ActiveArchives() {
+  return rc14ArchiveAccess() ? activeAdventureEntries(JSON.parse(vault().get(keyName))) : [];
+}
+
+export async function activateRc14Archive(entry, signal) {
+  const stamp = owner(), secure = vault();
+  requireAccess(stamp, true);
+  await secure.refresh();
+  signal?.throwIfAborted();
+  requireAccess(stamp, true);
+  if (vault() !== secure) throw Error("Private Vault changed during import.");
+  const registry = JSON.parse(secure.get(keyName));
+  if (!registry.archives?.some(row => row.id === entry.id)) throw Error("The new adventure archive could not be found.");
+  const current = activeAdventureEntries(registry).find(row => row.packId === entry.packId);
+  if (current && compareAdventureRevisions(current, entry) > 0) throw Error("A newer version of this adventure is already active.");
+  await secure.set(keyName, JSON.stringify({...registry, lastActiveId:entry.id,
+    activeByPack:{...registry.activeByPack,[entry.packId]:entry.id},
+    archives:registry.archives.map(row => row.id === entry.id ? {...row,pending:false} : row)}));
+}
+
 export function rc14GmActorNames() {
   if (!rc14ArchiveAccess()) return {};
   const {indexedArchives, ...names} = JSON.parse(vault().get(actorNamesKey));
@@ -58,7 +100,7 @@ let nameBackfill;
 function backfillNames() {
   if (nameBackfill || !rc14ArchiveAccess() || game.users.activeGM?.id !== game.user.id) return;
   const indexed = JSON.parse(vault().get(actorNamesKey)).indexedArchives ?? [];
-  const archives = [...new Map(rc14Archives().map(row => [row.packId, row])).values()]
+  const archives = rc14ActiveArchives()
     .filter(row => !indexed.includes(row.id));
   if (!archives.length) return;
   const stamp = owner();
@@ -134,11 +176,12 @@ export async function saveRc14Archive(file, metadata, signal, progress) {
   if (vault() !== secure) throw Error("Private Vault changed during import.");
   await secure.refresh();
   requireAccess(stamp, true);
-  const archives = rc14Archives();
+  const registry = JSON.parse(secure.get(keyName));
+  const archives = registry.archives ?? [];
   const concurrent = archives.find(matches);
   if (concurrent) return {entry: concurrent, reused: true};
-  const entry = {...metadata, id, key: encodedKey, blocks, size: file.size};
-  await secure.set(keyName, JSON.stringify({archives: [...archives, entry]}));
+  const entry = {...metadata, id, key: encodedKey, blocks, size: file.size, pending:true};
+  await secure.set(keyName, JSON.stringify({...registry,archives:[...archives,entry]}));
   return {entry, reused: false};
 }
 
