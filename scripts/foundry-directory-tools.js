@@ -9,11 +9,84 @@ const privateProfiles=new Map();
 const searchableDirectories=new WeakSet();
 const privateTokenLabels=new WeakSet();
 let gmTokenNames={};
+const privatePortraits=new Map();
+const privateTokenArt=new Map();
+let artworkEpoch=0;
 const tome=()=>game.modules.get(ID)?.api;
 const esc=value=>foundry.utils.escapeHTML(String(value??''));
 const dialog=()=>foundry.applications.api.DialogV2;
 const fail=error=>ui.notifications.error(error.message);
 const scope=()=>`${game.world.id}:${game.user.id}`;
+const neutralArt=path=>!path||['icons/svg/mystery-man.svg','systems/genesys-vtt/assets/items/v1775/actor-human.svg'].includes(path)||
+  /^modules\/adventurers-tome\/assets\/genesys-adversaries\/[a-z-]+\.webp$/.test(path);
+const actorKey=actor=>actor?.token?.actorId??actor?.id;
+
+async function paintPrivatePortrait(image,actor,names){
+  const id=actorKey(actor);
+  if(!image||!id||!names[id]||privatePortraits.get(image)?.src===image.getAttribute('src'))return;
+  if(!neutralArt(actor.img)&&actor.img!==actor.prototypeToken?.texture?.src)return;
+  const epoch=artworkEpoch,original=image.getAttribute('src');
+  const {rc14GmArtworkUrl}=await import('./gap-rc14-workspace.mjs');
+  if(epoch!==artworkEpoch||!rc14ArchiveAccess())return;
+  const src=await rc14GmArtworkUrl(id);
+  if(!src||epoch!==artworkEpoch||!rc14ArchiveAccess()||!image.isConnected||image.getAttribute('src')!==original)return;
+  privatePortraits.set(image,{actor,original,src,draggable:image.draggable});
+  image.src=src;
+  image.draggable=false;
+}
+
+function clearPrivateArtwork(){
+  artworkEpoch++;
+  for(const [image,{original,src,draggable}] of privatePortraits){
+    if(image.getAttribute('src')===src){
+      if(original===null)image.removeAttribute('src');else image.src=original;
+      image.draggable=draggable;
+    }
+  }
+  privatePortraits.clear();
+  for(const token of privateTokenArt.keys())clearPrivateTokenArtwork(token);
+}
+
+function clearPrivateTokenArtwork(token){
+  const stamp=privateTokenArt.get(token);
+  if(!stamp)return;
+  const {mesh,original,texture}=stamp;
+  if(token.mesh===mesh&&!mesh.destroyed&&mesh.texture===texture)mesh.texture=original;
+  texture?.destroy(true);
+  privateTokenArt.delete(token);
+}
+
+function paintPrivateTokenArtwork(token){
+  if(!rc14ArchiveAccess()||!gmTokenNames[token.document?.actorId]||!token.mesh||!neutralArt(token.document.texture?.src)){
+    clearPrivateTokenArtwork(token);
+    return;
+  }
+  const pending=privateTokenArt.get(token);
+  if(pending){
+    if(pending.mesh===token.mesh&&pending.texture&&token.mesh.texture!==pending.texture){
+      pending.original=token.mesh.texture;
+      token.mesh.texture=pending.texture;
+    }
+    return;
+  }
+  const stamp={mesh:token.mesh,original:token.mesh.texture};
+  privateTokenArt.set(token,stamp);
+  const active=()=>rc14ArchiveAccess()&&privateTokenArt.get(token)===stamp&&token.mesh===stamp.mesh&&
+    !stamp.mesh.destroyed&&neutralArt(token.document.texture?.src);
+  void (async()=>{
+    const {rc14GmArtworkUrl}=await import('./gap-rc14-workspace.mjs');
+    if(!active())return;
+    const src=await rc14GmArtworkUrl(token.document.actorId,'token');
+    if(!src||!active())return;
+    const image=new Image();
+    image.src=src;
+    await image.decode();
+    if(!active())return;
+    stamp.texture=PIXI.Texture.from(image);
+    stamp.original=stamp.mesh.texture;
+    stamp.mesh.texture=stamp.texture;
+  })().catch(error=>console.warn("Adventurer's Tome | Could not display private token artwork.",error));
+}
 
 function paintPrivateActorLabel(label, actor, names){
   const actorId=actor?.token?.actorId??actor?.id;
@@ -24,6 +97,7 @@ function paintPrivateActorLabel(label, actor, names){
 
 function prunePrivateActorLabels(){
   for(const label of privateLabels.keys())if(!label.isConnected)privateLabels.delete(label);
+  for(const image of privatePortraits.keys())if(!image.isConnected)privatePortraits.delete(image);
 }
 
 function paintPrivateTokenLabel(token){
@@ -40,11 +114,15 @@ function paintPrivateTokenLabel(token){
 
 function refreshPrivateTokenLabels(names=rc14GmActorNames()){
   gmTokenNames=names;
-  for(const token of globalThis.canvas?.tokens?.placeables??[])paintPrivateTokenLabel(token);
+  for(const token of globalThis.canvas?.tokens?.placeables??[]){
+    paintPrivateTokenLabel(token);
+    paintPrivateTokenArtwork(token);
+  }
 }
 
 function refreshPrivateActorLabels(){
   prunePrivateActorLabels();
+  if(!rc14ArchiveAccess())clearPrivateArtwork();
   const names=rc14GmActorNames();
   refreshPrivateTokenLabels(names);
   for(const [label,{actorId,original}] of privateLabels){
@@ -90,6 +168,7 @@ function paintGmEncounter(root,names){
     const ref=node.dataset.gvTurn??node.dataset.actorRef;
     const actor=foundry.utils.fromUuidSync(ref);
     paintPrivateActorLabel(node.querySelector('.genesys-participant-heading-v1824 strong, :scope > strong'),actor,names);
+    void paintPrivatePortrait(node.querySelector('img'),actor,names).catch(console.warn);
   }
   const search=root.querySelector('[data-gv-join="gm"]');
   const initiative=game.genesysVtt?.initiative;
@@ -241,6 +320,7 @@ function decorate(app,html){
     if(app.documentName==='Actor'){
       const label=row.querySelector('.entry-name a, a.entry-name')??row.querySelector('.entry-name');
       paintPrivateActorLabel(label,entry,names);
+      void paintPrivatePortrait(row.querySelector('img.thumbnail'),entry,names).catch(console.warn);
     }
     if(!row.querySelector('[data-tome-directory-check]')){
       const box=document.createElement('input');box.type='checkbox';box.dataset.tomeDirectoryCheck=entry.id;
@@ -287,9 +367,15 @@ function decorate(app,html){
 }
 
 Hooks.on('renderDocumentDirectory',decorate);
+Hooks.on('adventurersTomeRc14Portrait',(image,actor)=>{
+  void paintPrivatePortrait(image,actor,rc14GmActorNames()).catch(console.warn);
+});
 Hooks.on('canvasReady',()=>refreshPrivateTokenLabels());
 Hooks.on('drawToken',paintPrivateTokenLabel);
 Hooks.on('refreshToken',paintPrivateTokenLabel);
+Hooks.on('drawToken',paintPrivateTokenArtwork);
+Hooks.on('refreshToken',paintPrivateTokenArtwork);
+Hooks.on('destroyToken',clearPrivateTokenArtwork);
 Hooks.on('renderApplicationV2',(app,html)=>{
   if(!game.user?.isGM||game.system.id!=='genesys-vtt')return;
   const root=app.element??html;
@@ -302,6 +388,27 @@ Hooks.on('renderApplicationV2',(app,html)=>{
   if(actor?.documentName!=='Actor')return;
   paintPrivateActorLabel(root?.querySelector('.window-title'),actor,names);
   paintPrivateActorLabel(root?.querySelector('[data-npc42] .banner42 .name42'),actor,names);
+  const id=actorKey(actor);
+  if(names[id]&&root){
+    void paintPrivatePortrait(root.querySelector('[data-npc42] .banner42 > img, img.genesys-portrait'),actor,names).catch(console.warn);
+    const header=root.querySelector('.window-header');
+    if(header&&!header.querySelector('[data-rc14-sheet-artwork]')){
+      const button=document.createElement('button');
+      button.type='button';
+      button.className='header-control icon fa-solid fa-image';
+      button.dataset.rc14SheetArtwork='';
+      button.title='Full artwork';
+      button.setAttribute('aria-label','Full artwork');
+      button.onclick=()=>{
+        if(!rc14ArchiveAccess())return;
+        void import('./gap-rc14-workspace.mjs').then(async ({openRc14FullArtwork})=>{
+          if(!rc14ArchiveAccess())return;
+          if(!await openRc14FullArtwork(id,rc14GmActorNames()[id]??actor.name))throw Error('No original portrait is available in this GAP archive.');
+        }).catch(fail);
+      };
+      header.querySelector('.window-title')?.after(button);
+    }
+  }
   if(actor.getFlag(ID,'gapProtectedNpc')&&names[actor.token?.actorId??actor.id])void showPrivateProfile(root,actor);
 });
 for(const hook of ['adventurersTomeVaultLockChanged','adventurersTomeRc14GmActorNamesChanged','updateUser','closeGame']){
@@ -313,3 +420,19 @@ for(const hook of ['adventurersTomeVaultLockChanged','adventurersTomeRc14GmActor
   });
 }
 Hooks.on('closeApplicationV2',prunePrivateActorLabels);
+Hooks.on('canvasTearDown',()=>{
+  for(const token of privateTokenArt.keys())clearPrivateTokenArtwork(token);
+});
+Hooks.on('closeGame',clearPrivateArtwork);
+Hooks.on('adventurersTomeRc14ArtworkChanged',()=>{
+  const portraits=[...privatePortraits];
+  clearPrivateArtwork();
+  if(rc14ArchiveAccess()){
+    refreshPrivateActorLabels();
+    const names=rc14GmActorNames();
+    for(const [image,{actor}] of portraits){
+      if(image.isConnected)void paintPrivatePortrait(image,actor,names).catch(console.warn);
+    }
+    if(ui.actors?.rendered)void ui.actors.render({force:true});
+  }
+});

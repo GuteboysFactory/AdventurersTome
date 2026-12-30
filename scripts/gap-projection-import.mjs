@@ -10,8 +10,14 @@ const encode = value => new TextEncoder().encode(JSON.stringify(value));
 const frozenReleases = new Map([
   ["0.9.8-rc14", [63_012_943, "aa80de51afb4c9b0efcc8709b656208846b44139d2e454a3e0312099eb3f431a"]],
   ["0.9.9-rc14", [63_419_636, "750b182d1905adc6475abcb3ad56b0bfeb86d96ba773cadb5d117c2736481eba"]],
-  ["0.9.9-rc14-artqa.3", [91_961_692, "b40041c7ddb0ae863b7dba1d84805db38f06309c39620a2ca3d771f089acee00"]]
+  ["0.9.9-rc14-artqa.3", [91_961_692, "b40041c7ddb0ae863b7dba1d84805db38f06309c39620a2ca3d771f089acee00"]],
+  ["0.9.9-rc14-artqa.4-img04-ws02-ws03", [161_580_399, "8e7d2c3f66fef7c2a461035e75f8edc895ff5c85feebf270dab80f1e5452b358"]]
 ]);
+const archiveRevisions = ["0.9.9-rc14-artqa.3", "0.9.9-rc14-artqa.4-img04-ws02-ws03"];
+export function earlierRc14ArchiveRevisions(revision) {
+  const index = archiveRevisions.indexOf(revision);
+  return index < 0 ? [] : [...archiveRevisions.slice(0,index).reverse(),undefined];
+}
 const defaultPortraits = new Set(["icons/svg/mystery-man.svg", "systems/genesys-vtt/assets/items/v1775/actor-human.svg"]);
 const characteristicKeys = ["brawn", "agility", "intellect", "cunning", "willpower", "presence"];
 
@@ -33,7 +39,8 @@ export async function previewGapProjection(manifest, file, json, digest) {
     projected: true, projectionContract: manifest.contractVersion, referenceReady: false};
   if (manifest.contractVersion !== "2.3.0-rc14" || manifest.rc14ReleaseContract?.version !== "1.0-rc14" ||
       manifest.standardPlayContract?.version !== "2.1.0-rc12" || typeof digest !== "function") return {preview};
-  const release = [manifest.packVersion, manifest.packVersion + "-artqa.3"].find(version =>
+  const revisions = archiveRevisions.filter(revision=>revision.startsWith(manifest.packVersion + "-"));
+  const release = [manifest.packVersion, ...revisions].find(version =>
     frozenReleases.get(version)?.[0] === file.size && frozenReleases.has(manifest.packVersion));
   if (!release || await digest(new Uint8Array(await file.arrayBuffer())) !== frozenReleases.get(release)[1]) {
     preview.archiveMismatch = true;

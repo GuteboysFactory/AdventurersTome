@@ -32,7 +32,7 @@ export async function readRc14ArtworkBindings(archive) {
   const byMedia = new Map(media.records.map(row => [row.id, row]));
   return async sourceId => {
     const binding = bySource.get(sourceId);
-    if (!binding || binding.profileMode !== "Standard" || binding.path.startsWith("private-profiles/")) return {};
+    if (!binding || binding.identityConflictQuarantine) return {};
     const profile = await archive.json(binding.path);
     return Object.fromEntries(["portrait","token"].flatMap(purpose => {
       const row = byMedia.get(profile[purpose + "AssetId"]);
@@ -270,7 +270,7 @@ export async function installRc14Actors(plan, env, title) {
       parent = folders.get(key);
     }
   }
-  const report = {created:0, reused:0, upgraded:0, moved:0, items:0, protected:0, retired:plan.retired, issues:[...plan.issues]};
+  const report = {created:0, reused:0, upgraded:0, moved:0, items:0, protected:0, retired:plan.retired, issues:[...plan.issues], tokenArtwork:new Map()};
   const pending = [], resolvedItems = new Map(), createdItems = new Set();
   const spellOutcomes = new Map();
   function recordSpells(outcomes, actor) {
@@ -319,19 +319,41 @@ export async function installRc14Actors(plan, env, title) {
     try {
       const current = {portrait:saved?.img, token:saved?.prototypeToken?.texture?.src};
       const selected = {portrait:isDefault(current.portrait), token:isDefault(current.token)};
+      if (saved && !entry.protectedActor && artwork.token && env.renderLegacyRc14Artwork &&
+          (["portrait","token"].some(purpose=>!selected[purpose] && env.isRc14ProjectedImage(current[purpose])))) {
+        const old = await env.renderLegacyRc14Artwork({token:artwork.token}, {token:true});
+        for (const purpose of ["portrait","token"]) {
+          if (artwork[purpose] && !selected[purpose] && env.isRc14ProjectedImage(current[purpose])) {
+            selected[purpose] = await env.matchesRc14ProjectedImage(current[purpose],old.token);
+          }
+        }
+        if (artwork.portrait && !selected.portrait && current.portrait === current.token) {
+          const projected = await env.prepareGapReferenceImages({token:artwork.token}, {token:true});
+          selected.portrait = await env.matchesRc14ProjectedImage(current.portrait,projected.token);
+        }
+      }
       if (saved && !entry.protectedActor && env.previousRc14Artwork) {
         const previous = await env.previousRc14Artwork(entry.sourceActorId);
         const comparison = Object.fromEntries(Object.keys(artwork).map(purpose => [purpose,
-          Boolean(previous[purpose] && previous[purpose].sha256 !== artwork[purpose].sha256 &&
+          Boolean(!selected[purpose] && previous[purpose] && previous[purpose].sha256 !== artwork[purpose].sha256 &&
             env.isRc14ProjectedImage(current[purpose]))]));
         if (Object.values(comparison).some(Boolean)) {
-          const previousImages = await env.renderPreviousRc14Artwork(previous, comparison);
+          const previousImages = await env.renderPreviousRc14Artwork(previous, comparison, true);
           for (const purpose of Object.keys(previousImages)) {
             selected[purpose] ||= await env.matchesRc14ProjectedImage(current[purpose], previousImages[purpose]);
+          }
+          if (comparison.token && !selected.token) {
+            const previousToken = await env.renderPreviousRc14Artwork(previous, {token:true}, false);
+            selected.token = await env.matchesRc14ProjectedImage(current.token, previousToken.token);
           }
         }
       }
       const config = await env.prepareGapReferenceImages(artwork, selected);
+      if (saved && env.matchesRc14ProjectedImage) for (const purpose of Object.keys(config)) {
+        if (env.isRc14ProjectedImage(current[purpose]) && await env.matchesRc14ProjectedImage(current[purpose],config[purpose])) {
+          delete config[purpose];
+        }
+      }
       check();
       if (saved) {
         const upgrade = entry.wasPlaceholder && !entry.protectedActor;
@@ -370,6 +392,9 @@ export async function installRc14Actors(plan, env, title) {
         }
         if (entry.protectedActor && !saved.getFlag(ID,"gapRc14ProtectionSelected")) changes["flags."+ID+".gapRc14ProtectionSelected"] = true;
         if (Object.keys(changes).length) await saved.update(changes);
+        if (config.token && current.token !== saved.prototypeToken?.texture?.src) {
+          report.tokenArtwork.set(saved.id,{before:current.token,after:saved.prototypeToken.texture.src});
+        }
         if (move) report.moved++;
         if (upgrade) {
           if (saved.getFlag(ID,"gapProtectedNpc") === true) throw Error("The existing Actor could not be upgraded.");

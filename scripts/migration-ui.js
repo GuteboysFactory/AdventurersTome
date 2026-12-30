@@ -287,8 +287,10 @@ import './migration-portraits.js';
         const plan = await planRc14Actors(source.archive, source.reference, env, protectedProfiles);
         const privatePlan = await planRc14Vault(source.archive, plan, env.digest);
         const archiveRevision = this.gapPreview.archiveRevision;
-        const previous = archiveRevision && rc14Archives().find(row =>
-          row.packId === this.gapPreview.id && row.version === this.gapPreview.version && !row.archiveRevision);
+        const {earlierRc14ArchiveRevisions} = await import("./gap-projection-import.mjs");
+        const savedArchives = rc14Archives().filter(row=>row.packId===this.gapPreview.id&&row.version===this.gapPreview.version);
+        const previous = earlierRc14ArchiveRevisions(archiveRevision)
+          .map(revision=>savedArchives.find(row=>row.archiveRevision===revision)).find(Boolean);
         if (previous) {
           env.progress("Reading previously imported artwork…");
           const {previewGap} = await import("./gap-preview.mjs");
@@ -297,22 +299,24 @@ import './migration-portraits.js';
           const prior = getGapAdventureSource(priorPreview)?.archive;
           if (!prior) throw Error("Tome could not verify the previous RC14 archive for the artwork update.");
           env.previousRc14Artwork = await readRc14ArtworkBindings(prior);
-          env.renderPreviousRc14Artwork = (bindings, selected) =>
-            prepareRc14ProjectionImages(prior, bindings, selected, env.digest, env.canWrite);
-          const assetRoot = "worlds/" + game.world.id + "/assets/actors/";
-          env.isRc14ProjectedImage = path => Boolean(path && (path.startsWith("data:image/webp;base64,") ||
-            (path.startsWith(assetRoot) && /^(?:img|prototypeToken-texture-src)-[\w-]+\.webp$/.test(path.slice(assetRoot.length)))));
-          env.matchesRc14ProjectedImage = async (path, expected) => {
-            if (path.startsWith("data:")) return path === expected;
-            signal.throwIfAborted();
-            if (!env.canWriteGapReference()) throw Error("The GM or Vault session changed.");
-            const response = await fetch(foundry.utils.getRoute(path), {signal, credentials:"same-origin"});
-            if (!response.ok) return false;
-            const bytes = new Uint8Array(await response.arrayBuffer());
-            const priorBytes = Uint8Array.from(atob(expected.split(",")[1]), character => character.charCodeAt(0));
-            return bytes.length === priorBytes.length && bytes.every((byte, index) => byte === priorBytes[index]);
-          };
+          env.renderPreviousRc14Artwork = (bindings, selected, legacy) =>
+            prepareRc14ProjectionImages(prior, bindings, selected, env.digest, env.canWrite, legacy);
         }
+        env.renderLegacyRc14Artwork = (bindings, selected) =>
+          prepareRc14ProjectionImages(source.archive, bindings, selected, env.digest, env.canWrite, true);
+        const assetRoot = "worlds/" + game.world.id + "/assets/actors/";
+        env.isRc14ProjectedImage = path => Boolean(path && (path.startsWith("data:image/webp;base64,") ||
+          (path.startsWith(assetRoot) && /^(?:img|prototypeToken-texture-src)-[\w-]+\.webp$/.test(path.slice(assetRoot.length)))));
+        env.matchesRc14ProjectedImage = async (path, expected) => {
+          if (path.startsWith("data:")) return path === expected;
+          signal.throwIfAborted();
+          if (!env.canWriteGapReference()) throw Error("The GM or Vault session changed.");
+          const response = await fetch(foundry.utils.getRoute(path), {signal, credentials:"same-origin"});
+          if (!response.ok) return false;
+          const bytes = new Uint8Array(await response.arrayBuffer());
+          const priorBytes = Uint8Array.from(atob(expected.split(",")[1]), character => character.charCodeAt(0));
+          return bytes.length === priorBytes.length && bytes.every((byte, index) => byte === priorBytes[index]);
+        };
         signal.throwIfAborted();
         const {entry, reused} = await saveRc14Archive(source.archive.file, {packId: this.gapPreview.id,
           title: this.gapPreview.title, version: this.gapPreview.version, archiveRevision}, signal, env.progress);
@@ -320,6 +324,7 @@ import './migration-portraits.js';
         await saveRc14GmActorNames(Object.fromEntries(plan.actors.filter(row => row.gmName)
           .map(row => [row.document._id, row.gmName])), signal, entry.id);
         const actorReport = await installRc14Actors(plan, env, this.gapPreview.title);
+        Hooks.callAll("adventurersTomeRc14ArtworkChanged");
         const standardNames = new Map(plan.actors.filter(row => !row.protectedActor).flatMap(({document}) => {
           const actor = game.actors.get(document._id);
           return actor?.getFlag(ID,"gapStandardReference") === document.flags[ID].gapStandardReference &&
@@ -331,7 +336,10 @@ import './migration-portraits.js';
             if (!name) return [];
             const tokenName = token.name === "Protected NPC";
             const deltaName = !token.actorLink && token.delta?.name === "Protected NPC";
-            return tokenName || deltaName ? [{_id:token.id,...(tokenName && {name}),...(deltaName && {"delta.name":name})}] : [];
+            const artwork = actorReport.tokenArtwork?.get(token.actorId);
+            const refreshArtwork = artwork?.before && artwork.before === token.texture.src;
+            return tokenName || deltaName || refreshArtwork ? [{_id:token.id,...(tokenName && {name}),
+              ...(deltaName && {"delta.name":name}),...(refreshArtwork && {"texture.src":artwork.after})}] : [];
           });
           if (!tokenUpdates.length) continue;
           if (!env.canWriteGapReference()) throw Error("The GM or Vault session changed.");

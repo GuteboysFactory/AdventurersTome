@@ -10,6 +10,10 @@ const api = () => game.modules.get(ID).api;
 const esc = value => String(value ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"})[c]);
 const cache = new Map(), openWindows = new Set();
 const profileSources = new Map();
+const privateMapMaxBytes = 16 * 1024 * 1024;
+const privateArt = new Map();
+const artworkWindows = new Set();
+let artGeneration = 0;
 const by = (rows, key) => new Map(rows.map(row => [row[key], row]));
 const content = row => JSON.stringify(row, null, 2);
 const groups = ["Encounters", "Areas", "Profiles", "GM maps", "Rewards", "Reveal", "Chapter plans", "Quests", "Objectives",
@@ -246,7 +250,7 @@ export function rememberRc14(id, model) {
   profileSources.delete(id);
 }
 
-export async function loadRc14GmProfile(actorId) {
+async function findRc14ArtworkSource(actorId, protectedOnly = false) {
   assertPrivate();
   const digest = AdventurersTomeMigrationCore.digest;
   for (const entry of rc14Archives().slice().reverse()) {
@@ -256,38 +260,102 @@ export async function loadRc14GmProfile(actorId) {
         const cached = cache.get(entry.id);
         const archive = cached?.archive ?? getGapAdventureSource(await previewGap(await loadRc14Archive(entry.id),
           {systemId:game.system.id, digest})).archive;
-        const bindings = (await archive.json(archive.manifest.standardPlayContract.bindingIndex)).records;
+        const [bindings, identity, inventory] = await Promise.all([
+          archive.json(archive.manifest.standardPlayContract.bindingIndex),
+          archive.json(archive.manifest.sourceIdentityIndex),
+          archive.json(archive.manifest.assetInventory)
+        ]);
         const lookup = new Map();
-        for (const row of bindings) {
-          if (row.identityConflictQuarantine || row.profileMode !== "Protected" && !row.path.startsWith("private-profiles/")) continue;
+        for (const row of bindings.records) {
+          if (row.identityConflictQuarantine) continue;
           lookup.set(await rc14ActorId(entry.packId, row.sourceActorId, digest), row);
         }
         assertPrivate();
-        return {archive, lookup};
+        return {archive, lookup, identity, inventory};
       })();
       profileSources.set(entry.id, task);
       void task.catch(() => {if (profileSources.get(entry.id) === task) profileSources.delete(entry.id);});
     }
-    const {archive, lookup} = await task;
+    const {archive, lookup, identity, inventory} = await task;
     assertPrivate();
     const binding = lookup.get(actorId);
     if (!binding) continue;
-    const [profile, identity] = await Promise.all([archive.json(binding.path), archive.json(archive.manifest.sourceIdentityIndex)]);
-    if (profile.id !== binding.profileId || profile.visibility !== "gm-private") throw Error("The protected profile did not match its source.");
+    if (protectedOnly && binding.profileMode !== "Protected" && !binding.path.startsWith("private-profiles/")) continue;
     const sourcePath = identity.records[binding.sourceActorId];
     const source = /^actors\/[a-z\d_-]+\.json$/.test(sourcePath ?? "") ? await archive.json(sourcePath) : null;
-    const portrait = source?.id === binding.sourceActorId ? source.portrait : null;
-    const imageType = /^assets\/portraits\/(?:[a-zA-Z\d_-]+\/)*[a-zA-Z\d._-]+\.(webp|png|jpe?g)$/.exec(portrait ?? "")?.[1];
-    const image = imageType && archive.paths.includes(portrait)
-      ? new Blob([await archive.read(portrait, 8 * 1024 * 1024)], {type:"image/" + (imageType === "jpg" ? "jpeg" : imageType)})
-      : null;
     assertPrivate();
-    return {profile, image};
+    if (source?.id === binding.sourceActorId) return {archive, binding, source, inventory};
   }
   return null;
 }
 
-export async function prepareRc14ProjectionImages(archive, bindings, selected, digest, canWrite) {
+async function sourceArtwork({archive, source, inventory}, purpose) {
+  const full = purpose === "full" && inventory.assetFiles.filter(row=>row.role==="full-artwork" &&
+    row.path.startsWith("private-media/full-art/") && !/-reference(?:-|\.)/.test(row.path) &&
+    row.visibility==="gm-private" && row.defaultVisible===false && row.revealPolicy==="never" &&
+    row.assetAccess==="authorized-only-no-raw-client-url" && row.storageIntent==="tome-private-vault" &&
+    row.linkedActorIds?.length===1 && row.linkedActorIds[0]===source.id);
+  const file = full?.length === 1 ? full[0].path : purpose === "token" ? source.tokenImage : source.portrait;
+  const root = full?.length === 1 ? "private-media/full-art/" : purpose === "token" ? "assets/tokens/" : "assets/portraits/";
+  const match = typeof file==="string" && file.startsWith(root) &&
+    /^(?:[a-z\d_-]+\/)*[a-z\d._-]+\.(webp|png|jpe?g)$/i.exec(file.slice(root.length));
+  if (!match || !archive.paths.includes(file)) return null;
+  const bytes = await archive.read(file, 8 * 1024 * 1024);
+  assertPrivate();
+  const type = match[1].toLowerCase();
+  return new Blob([bytes], {type:"image/" + (type === "jpg" ? "jpeg" : type)});
+}
+
+export async function loadRc14GmProfile(actorId) {
+  const entry = await findRc14ArtworkSource(actorId, true);
+  if (!entry) return null;
+  const profile = await entry.archive.json(entry.binding.path);
+  if (profile.id !== entry.binding.profileId || profile.visibility !== "gm-private") throw Error("The protected profile did not match its source.");
+  assertPrivate();
+  return {profile, image:await sourceArtwork(entry, "portrait")};
+}
+
+export async function rc14GmArtworkUrl(actorId, purpose = "portrait") {
+  assertPrivate();
+  const key = actorId + ":" + purpose;
+  let task = privateArt.get(key);
+  if (!task) {
+    const generation = artGeneration;
+    task = (async () => {
+      const source = await findRc14ArtworkSource(actorId);
+      const image = source && await sourceArtwork(source, purpose);
+      if (!image || generation !== artGeneration || !rc14ArchiveAccess()) return null;
+      return URL.createObjectURL(image);
+    })();
+    privateArt.set(key, task);
+    void task.catch(() => { if (privateArt.get(key) === task) privateArt.delete(key); });
+  }
+  return task;
+}
+
+export async function openRc14FullArtwork(actorId, title) {
+  const src = await rc14GmArtworkUrl(actorId, "full");
+  if (!src || !rc14ArchiveAccess()) return false;
+  const viewer = new foundry.applications.api.DialogV2({window:{title, resizable:true}, position:{width:720},
+    content:'<figure data-rc14-full-artwork style="margin:0;text-align:center"></figure>',
+    buttons:[{action:"close",label:"Close"}]});
+  artworkWindows.add(viewer);
+  viewer.addEventListener("close",()=>artworkWindows.delete(viewer),{once:true});
+  await viewer.render({force:true});
+  if (!rc14ArchiveAccess()) {
+    await viewer.close({animate:false});
+    return false;
+  }
+  const image = document.createElement("img");
+  image.src = src;
+  image.alt = title;
+  image.draggable = false;
+  image.style.cssText = "max-width:100%;max-height:75vh;object-fit:contain;display:inline-block";
+  viewer.element?.querySelector("[data-rc14-full-artwork]")?.append(image);
+  return true;
+}
+
+export async function prepareRc14ProjectionImages(archive, bindings, selected, digest, canWrite, legacy = false) {
   if (!archive || !bindings) return {};
   const images = {};
   for (const [purpose, row] of Object.entries(bindings)) {
@@ -298,7 +366,8 @@ export async function prepareRc14ProjectionImages(archive, bindings, selected, d
     if (await digest(bytes) !== row.sha256) throw Error("An approved projection image changed.");
     const bitmap = await createImageBitmap(new Blob([bytes]));
     try {
-      const ratio = Math.min(1, 384 / Math.max(bitmap.width, bitmap.height));
+      const limit = purpose === "token" && !legacy ? 512 : 384;
+      const ratio = Math.min(1, limit / Math.max(bitmap.width, bitmap.height));
       const canvas = document.createElement("canvas");
       canvas.width = Math.max(1, Math.round(ratio * bitmap.width));
       canvas.height = Math.max(1, Math.round(ratio * bitmap.height));
@@ -315,13 +384,22 @@ export async function prepareRc14ProjectionImages(archive, bindings, selected, d
 
 function clear() {
   cache.clear();
-  profileSources.clear();
+  clearArtwork();
   for (const dialog of openWindows) {
     dialog.element?.replaceChildren();
     void dialog.close();
   }
 }
+function clearArtwork() {
+  artGeneration++;
+  profileSources.clear();
+  for (const task of privateArt.values()) void task.then(url=>{if(url)URL.revokeObjectURL(url);}).catch(()=>{});
+  privateArt.clear();
+  for (const viewer of artworkWindows) void viewer.close({animate:false});
+}
+globalThis.Hooks?.on("adventurersTomeRc14ArtworkChanged",clearArtwork);
 globalThis.Hooks?.on("adventurersTomeVaultLockChanged", () => {if (!rc14ArchiveAccess()) clear();});
+globalThis.Hooks?.on("updateUser", user => {if (user?.id === game.user?.id && !rc14ArchiveAccess()) clear();});
 globalThis.Hooks?.on("closeGame", clear);
 
 const campaignStateKey = "gapRc14WorldStateV1";
@@ -457,7 +535,7 @@ export async function openRc14Workspace(id) {
         return;
       }
       if (row.media) {
-        const bytes = await model.archive.read(row.media.path, 8 * 1024 * 1024);
+        const bytes = await model.archive.read(row.media.path, privateMapMaxBytes);
         assertPrivate(); if (controller.signal.aborted || selected !== row) return;
         const suffix = row.media.path.split(".").at(-1);
         const mime = {webp:"image/webp", png:"image/png", jpg:"image/jpeg", jpeg:"image/jpeg"}[suffix];
@@ -527,7 +605,22 @@ export async function openRc14Workspace(id) {
       if (row.group === "Profiles" && row.sourceActorId) {
         const actor = await resolveActor(row.sourceActorId);
         if (selected !== row || controller.signal.aborted) return;
-        if (actor) detail.append(button("Open Genesys sheet", () => actor.sheet.render(true)));
+        if (actor) {
+          detail.append(button("Open Genesys sheet", () => actor.sheet.render(true)));
+          detail.append(button("Full artwork", async () => {
+            if (!await openRc14FullArtwork(actor.id, row.name)) throw Error("No original portrait is available in this GAP archive.");
+          }));
+          const src = await rc14GmArtworkUrl(actor.id);
+          if (selected !== row || controller.signal.aborted || !rc14ArchiveAccess()) return;
+          if (src) {
+            const image = document.createElement("img");
+            image.src = src;
+            image.alt = row.name;
+            image.draggable = false;
+            image.style.cssText = "display:block;max-width:160px;max-height:200px;object-fit:contain";
+            detail.append(image);
+          }
+        }
         const magic = model.magicByProfile.get(row.id);
         if (magic?.length) {
           append("h4", "Magic and special casting");
@@ -666,6 +759,10 @@ export async function openRc14Workspace(id) {
     const reset = () => {limit = 30; list();};
     category.onchange = reset; search.oninput = reset;
     more.onclick = () => {limit += 30; list();};
+    const artworkHook = Hooks.on("adventurersTomeRc14ArtworkChanged", () => {
+      if (rc14ArchiveAccess() && selected?.group === "Profiles") void renderDetail(selected).catch(error=>ui.notifications.error(error.message));
+    });
+    controller.signal.addEventListener("abort",()=>Hooks.off("adventurersTomeRc14ArtworkChanged",artworkHook),{once:true});
     list();
   } catch (error) {
     if (!controller.signal.aborted) host.textContent = error.message;

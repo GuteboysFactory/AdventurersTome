@@ -7,6 +7,7 @@ import {FRAME_SILHOUETTES} from './token-frame-shapes.mjs';
 import {FRAME_ANIMATION_DURATION} from './token-frame-effects.mjs';
 import {MIN_EFFECT_STRENGTH,MAX_EFFECT_STRENGTH} from './token-art.mjs';
 import {isPlayerCharacter} from './player-character-core.mjs';
+import {rc14ArchiveAccess,rc14GmActorNames} from './gap-rc14-archive.mjs';
 
 const ID = 'adventurers-tome';
 const DEFAULT_FRAME_SETTING = 'tokenBuilderDefaultFrame';
@@ -709,6 +710,10 @@ function nativeActorSheet(app,html) {
   if (!root) return;
   sheets.set(root,actor);
   root.dataset.atTbActorSheet='';
+  if(game.system.id==='genesys-vtt'){
+    const portrait=root.querySelector('[data-npc42] .banner42 > img, img.genesys-portrait');
+    if(portrait)portrait.dataset.atTbSheetPortrait='';
+  }
   if (updateSheetPortrait(root,actor)) return;
   const header=root.querySelector('.window-header') || root.closest('.window-app')?.querySelector('.window-header');
   if (!header || header.querySelector('[data-at-tb-header]') || !canBuild(editActor(actor))) return;
@@ -721,6 +726,8 @@ function nativeActorSheet(app,html) {
 
 function tomeActorProfile(app,root,changedActor,skipArt) {
   refreshHomePortraits(root,changedActor);
+  const header=game.system.id==='genesys-vtt'?root?.querySelector('.window-header'):null;
+  header?.querySelector('[data-rc14-tome-artwork]')?.remove();
   for(const portrait of root?.querySelectorAll('[data-at-tb-group-actor]') || []) {
     if (portrait===skipArt) continue;
     const actor=game.actors.get(portrait.dataset.atTbGroupActor);
@@ -742,8 +749,28 @@ function tomeActorProfile(app,root,changedActor,skipArt) {
     actor=match?game.actors.get(match[1]):null;
   }
   if (!actor || !api()?.canView(actor)) return;
+  const name=header?rc14GmActorNames()[actor.id]:null;
+  if(name&&header){
+    const button=document.createElement('button');
+    button.type='button';
+    button.dataset.rc14TomeArtwork='';
+    button.className='header-control icon fa-solid fa-image';
+    button.title='Full artwork';
+    button.setAttribute('aria-label','Full artwork');
+    button.onclick=()=>{
+      if(!rc14ArchiveAccess())return;
+      void import('./gap-rc14-workspace.mjs').then(async ({openRc14FullArtwork})=>{
+        if(rc14ArchiveAccess()&&!await openRc14FullArtwork(actor.id,name))throw Error('No original portrait is available in this GAP archive.');
+      }).catch(error=>ui.notifications.error(error.message));
+    };
+    header.querySelector('.window-title')?.after(button);
+  }
   const art=root.querySelector('.at-profile-page .at-profile-art, .at-world-profile-page .at-world-profile-art');
-  if (art!==skipArt) mountPortrait(actor,art,art?.querySelector('img'),'tome');
+  if (art!==skipArt) {
+    const image=art?.querySelector('img');
+    mountPortrait(actor,art,image,'tome');
+    if(name&&image)Hooks.callAll('adventurersTomeRc14Portrait',image,actor);
+  }
 }
 
 function refreshActorArtwork(actor, changes) {
