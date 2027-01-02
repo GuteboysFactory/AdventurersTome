@@ -276,8 +276,8 @@ import './migration-portraits.js';
       return this.run(async signal => {
         const {getGapAdventureSource} = await import("./gap-preview.mjs");
         const {installGapReference} = await import("./gap-projection-import.mjs");
-        const {planRc14Actors, installRc14Actors, readRc14ArtworkBindings} = await import("./gap-rc14-actors.mjs");
-        const {inspectRc14, rememberRc14, prepareRc14ProjectionImages} = await import("./gap-rc14-workspace.mjs");
+        const {planRc14Actors, installRc14Actors} = await import("./gap-rc14-actors.mjs");
+        const {inspectRc14, rememberRc14} = await import("./gap-rc14-workspace.mjs");
         const {completeRc14Coverage, reconcileAdventureSource} = await import("./gap-rc14-coverage.mjs");
         const {saveRc14Archive, saveRc14GmActorNames, rc14Archives, rc14ActiveArchives, activateRc14Archive,
           compareAdventureRevisions, loadRc14Archive} = await import("./gap-rc14-archive.mjs");
@@ -309,9 +309,6 @@ import './migration-portraits.js';
         if (previous) {
           env.progress("Reading previously imported artwork…");
           prior = await loadSource(previous);
-          env.previousRc14Artwork = await readRc14ArtworkBindings(prior);
-          env.renderPreviousRc14Artwork = (bindings, selected, legacy) =>
-            prepareRc14ProjectionImages(prior, bindings, selected, env.digest, env.canWrite, legacy);
         }
         const previousModel = !current ? null : compareAdventureRevisions(current,metadata) === 0 ? model :
           await inspectRc14(current.id === previous?.id ? prior : await loadSource(current));
@@ -329,49 +326,6 @@ import './migration-portraits.js';
             })
           },env.digest);
         }
-        env.renderLegacyRc14Artwork = (bindings, selected) =>
-          prepareRc14ProjectionImages(source.archive, bindings, selected, env.digest, env.canWrite, true);
-        const assetRoot = "worlds/" + game.world.id + "/assets/actors/";
-        env.isRc14ProjectedImage = path => Boolean(path && (path.startsWith("data:image/webp;base64,") ||
-          (path.startsWith(assetRoot) && /^(?:(?:img|prototypeToken-texture-src)-[\w-]+|[a-zA-Z0-9]{16}-(?:img|prototypeToken-texture-src))\.webp$/.test(path.slice(assetRoot.length)))));
-        const projectedBytes = image => Uint8Array.from(atob(image.split(",")[1]), character => character.charCodeAt(0));
-        if (game.release.generation === 13) {
-          let folderReady;
-          env.persistRc14ProjectedImage = async (purpose, image) => {
-            signal.throwIfAborted();
-            if (!env.canWriteGapReference()) throw Error("The GM or Vault session changed.");
-            const picker = foundry.applications.apps.FilePicker.implementation;
-            const bytes = projectedBytes(image);
-            const field = purpose === "portrait" ? "img" : "prototypeToken-texture-src";
-            const name = field + "-tome-gap-" + await env.digest(bytes) + ".webp";
-            const folder = assetRoot.slice(0,-1);
-            folderReady ??= (async () => {
-              const parent = folder.slice(0,folder.lastIndexOf("/"));
-              for (const path of [parent,folder]) {
-                const exists = await picker.browse("data",path).then(result=>!result.error,()=>false);
-                if (!exists) {
-                  const created = await picker.createDirectory("data",path);
-                  if (created?.error) throw Error(created.error);
-                }
-              }
-            })();
-            await folderReady;
-            if (!env.canWriteGapReference()) throw Error("The GM or Vault session changed.");
-            const result = await picker.upload("data",folder,new File([bytes],name,{type:"image/webp"}),{},{notify:false});
-            if (result?.error || result?.path !== assetRoot + name) throw Error("The updated Actor image could not be saved.");
-            return result.path;
-          };
-        }
-        env.matchesRc14ProjectedImage = async (path, expected) => {
-          if (path.startsWith("data:")) return path === expected;
-          signal.throwIfAborted();
-          if (!env.canWriteGapReference()) throw Error("The GM or Vault session changed.");
-          const response = await fetch(foundry.utils.getRoute(path), {signal, credentials:"same-origin",cache:"no-store"});
-          if (!response.ok) return false;
-          const bytes = new Uint8Array(await response.arrayBuffer());
-          const priorBytes = projectedBytes(expected);
-          return bytes.length === priorBytes.length && bytes.every((byte, index) => byte === priorBytes[index]);
-        };
         signal.throwIfAborted();
         const {entry, reused} = await saveRc14Archive(source.archive.file, metadata, signal, env.progress);
         const actorReport = await installRc14Actors(plan, env, this.gapPreview.title);
@@ -491,16 +445,67 @@ import './migration-portraits.js';
           return [...updated, ...pending.values()];
         });
       }
+      let artworkFolder;
+      const imageTasks = new Map();
+      async function installRc14Artwork(bindings) {
+        const {getGapAdventureSource} = await import("./gap-preview.mjs");
+        const {renderRc14Projection} = await import("./gap-rc14-artwork.mjs");
+        const archive = getGapAdventureSource(thisApp.gapPreview)?.archive;
+        const picker = foundry.applications.apps.FilePicker.implementation;
+        const directory = "worlds/" + worldId + "/tome-gap-artwork";
+        const installed = {};
+        for (const [purpose,binding] of Object.entries(bindings)) {
+          const key = purpose + ":" + binding.sourcePath + ":" + binding.sha256;
+          let task = imageTasks.get(key);
+          if (!task) {
+            task = (async () => {
+              checkArtworkAccess();
+              const {file,width,height} = await renderRc14Projection(archive,binding,purpose);
+              const sha256 = await digest(new Uint8Array(await file.arrayBuffer()));
+              const name = sha256 + ".png";
+              const path = directory + "/" + name;
+              checkArtworkAccess();
+              artworkFolder ??= (async () => {
+                let folder = await picker.browse("data",directory).catch(()=>null);
+                if (!folder || folder.error) {
+                  checkArtworkAccess();
+                  const created = await picker.createDirectory("data",directory);
+                  if (created?.error) throw Error(created.error);
+                  folder = await picker.browse("data",directory);
+                }
+                return new Set(folder.files.map(path=>path.split("/").at(-1)));
+              })();
+              const files = await artworkFolder;
+              checkArtworkAccess();
+              if (!files.has(name)) {
+                const result = await picker.upload("data",directory,new File([file],name,{type:file.type}),{},{notify:false});
+                if (result?.error || result?.path !== path) throw Error("The projected GAP image could not be saved.");
+                files.add(name);
+              }
+              return {path,sha256,width,height};
+            })();
+            imageTasks.set(key,task);
+          }
+          installed[purpose] = await task;
+          checkArtworkAccess();
+        }
+        return installed;
+      }
+      const thisApp = this;
+      function checkArtworkAccess() {
+        signal.throwIfAborted();
+        if (!canWrite() || game.users.activeGM?.id !== userId || !api()?.securePrivateVault?.unlocked()) {
+          throw Error("The GM or Vault session changed.");
+        }
+      }
       return {canWrite, digest, repairPrivateAttacks,
         prepareMagic:typeof game.genesysMagic?.prepare === "function"
           ? (actor, spell) => game.genesysMagic.prepare(actor, spell) : undefined,
         nativeAcid:game.genesysMagic?.actionCatalog?.attack?.effects?.some(row=>row.id === "acid") === true,
-        prepareGapReferenceImages: async (bindings, selected) => {
-          const {getGapAdventureSource} = await import("./gap-preview.mjs");
-          const {prepareRc14ProjectionImages} = await import("./gap-rc14-workspace.mjs");
-          const archive = getGapAdventureSource(this.gapPreview)?.archive;
-          return prepareRc14ProjectionImages(archive, bindings, selected, digest, canWrite);
-        },
+        installRc14Artwork,
+        prepareGapReferenceImages: async (bindings, selected) => Object.fromEntries(Object.entries(
+          await installRc14Artwork(Object.fromEntries(Object.entries(bindings).filter(([purpose])=>selected[purpose])))
+        ).map(([purpose,row])=>[purpose,row.path])),
         canWriteGapReference: () => canWrite() && game.users.activeGM?.id === userId &&
           api()?.privateVault?.allowed() === true && typeof api()?.privateVault?.saveNotesBatch === "function" &&
           Boolean(CONFIG.Actor.dataModels.npc && CONFIG.Item.dataModels.weapon && CONFIG.Item.dataModels.armor),

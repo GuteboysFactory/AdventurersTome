@@ -207,9 +207,9 @@ export async function installGapAdventure(preview, env) {
     await move(existing, data.folder);
     const previous = existing.getFlag(MODULE, "gapActorArt") ?? {};
     const update = {};
-    if (art.portrait && art.portrait !== existing.img && (existing.img === previous.portrait || !existing.img || existing.img === "icons/svg/mystery-man.svg")) update.img = art.portrait;
+    if (art.portrait && art.portrait !== existing.img) update.img = art.portrait;
     const tokenSrc = existing.prototypeToken?.texture?.src;
-    if (art.tokenImage && art.tokenImage !== tokenSrc && (tokenSrc === previous.tokenImage || !tokenSrc || tokenSrc === "icons/svg/mystery-man.svg")) update["prototypeToken.texture.src"] = art.tokenImage;
+    if (art.tokenImage && art.tokenImage !== tokenSrc) update["prototypeToken.texture.src"] = art.tokenImage;
     if (Object.keys(update).length) {
       checkAccess();
       await existing.update({...update, ["flags." + MODULE + ".gapActorArt"]: {...previous,

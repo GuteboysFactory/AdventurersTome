@@ -1,6 +1,7 @@
 import {attackPolicy,readRc14AttackActions,reconcileRc14ProfileAttacks} from "./gap-rc14-attacks.mjs";
 import {applyRc14MagicToActor, bindRc14Magic, projectRc14Magic, readRc14Magic} from "./gap-rc14-magic.mjs";
 import {rc14ProductionGear, rc14ProductionTotals, rc14ProductionWeaponChanges, readRc14Production} from "./gap-rc14-production.mjs";
+import {rc14ArtworkChanges,rc14ImagePath,rc14ProjectionBinding} from "./gap-rc14-artwork.mjs";
 
 const ID = "adventurers-tome";
 const SID = "genesys-vtt";
@@ -12,8 +13,6 @@ const characteristics = ["brawn", "agility", "intellect", "cunning", "willpower"
 const id = value => typeof value === "string" && /^[a-z\d][a-z\d.-]*$/.test(value);
 const number = (input, min, max) => Number.isInteger(input) && input >= min && input <= max;
 const encode = value => new TextEncoder().encode(JSON.stringify(value));
-const defaults = new Set(["icons/svg/mystery-man.svg", "systems/genesys-vtt/assets/items/v1775/actor-human.svg"]);
-const isDefault = image => !image || defaults.has(image);
 const actorKey = (packId, sourceId) => [packId, sourceId, "actor"];
 const formerPhaseClaws = "rotl.play.12d9717d90c34a6e92494effc93ba376";
 const neutralAttackNames = new Map([
@@ -23,23 +22,6 @@ export const rc14OwnerNpcPolicy = "per-genesys-standard-default-v1";
 
 export function rc14ActorId(packId, sourceId, digest) {
   return digest(encode(actorKey(packId, sourceId))).then(sha => sha.slice(0, 16));
-}
-
-export async function readRc14ArtworkBindings(archive) {
-  const contract = archive.manifest.standardPlayContract;
-  const [bindings, media] = await Promise.all([archive.json(contract.bindingIndex), archive.json(contract.mediaBindingIndex)]);
-  const bySource = new Map(bindings.records.map(row => [row.sourceActorId, row]));
-  const byMedia = new Map(media.records.map(row => [row.id, row]));
-  return async sourceId => {
-    const binding = bySource.get(sourceId);
-    if (!binding || binding.identityConflictQuarantine) return {};
-    const profile = await archive.json(binding.path);
-    return Object.fromEntries(["portrait","token"].flatMap(purpose => {
-      const row = byMedia.get(profile[purpose + "AssetId"]);
-      return row?.purpose === purpose && row.visibility === "gm-private" && row.grantOnlyWithProjectionOrReveal
-        ? [[purpose, row]] : [];
-    }));
-  };
 }
 
 export function standardActorData(profile, {noncombat = false, declassifyBase = false, production = false} = {}) {
@@ -201,17 +183,16 @@ export async function planRc14Actors(archive, reference, env, protectedProfiles 
     const artwork = {};
     const sourcePath = sourceIdentity.records[row.sourceActorId];
     const source = /^actors\/[a-z\d_-]+\.json$/.test(sourcePath ?? "") ? await json(sourcePath) : null;
-    if (!protectedActor && sourceProtected && source?.id === row.sourceActorId) {
+    if (!protectedActor && row.profileMode === "Protected" && source?.id === row.sourceActorId) {
       for (const [purpose,path] of [["portrait",source.portrait],["token",source.tokenImage]]) {
         if (assets.get(path)?.visibility !== "player-revealable") continue;
-        if (!new RegExp("^assets/" + (purpose === "portrait" ? "portraits" : "tokens") + "/(?:[a-zA-Z0-9_-]+/)*[a-zA-Z0-9._-]+\\.(?:png|jpe?g|webp)$").test(path)) continue;
-        artwork[purpose] = {sourcePath:path,sha256:await env.digest(await archive.read(path,8 * 1024 * 1024))};
+        if (!rc14ImagePath(path,purpose)) continue;
+        artwork[purpose] = {sourcePath:path,sha256:archive.checksum(path)};
       }
     }
-    if (!sourceProtected) for (const purpose of ["portrait","token"]) {
+    if (!protectedActor && row.profileMode === "Standard") for (const purpose of ["portrait","token"]) {
       const mediaRow = mediaById.get(profile[purpose + "AssetId"]);
-      if (mediaRow?.purpose !== purpose || mediaRow.grantOnlyWithProjectionOrReveal !== true ||
-          mediaRow.visibility !== "gm-private" || !/^assets\/(?:portraits|tokens)\/(?:[a-zA-Z0-9_-]+\/)*[a-zA-Z0-9._-]+\.(?:png|jpe?g|webp)$/.test(mediaRow.sourcePath)) {
+      if (!rc14ProjectionBinding(mediaRow,purpose,assets.get(mediaRow?.sourcePath))) {
         throw Error("An approved Standard portrait or token binding is invalid.");
       }
       artwork[purpose] = mediaRow;
@@ -273,17 +254,6 @@ export async function installRc14Actors(plan, env, title) {
   const report = {created:0, reused:0, upgraded:0, moved:0, items:0, protected:0, retired:plan.retired,
     issues:[...plan.issues], tokenArtwork:new Map(), artwork:[]};
   const pending = [], resolvedItems = new Map(), createdItems = new Set();
-  const managedArtwork = new Map();
-  for (const {saved,artwork,protectedActor} of plan.actors) {
-    if (!saved || protectedActor || !env.isRc14ProjectedImage) continue;
-    for (const [purpose,path] of [["portrait",saved.img],["token",saved.prototypeToken?.texture?.src]]) {
-      if (!artwork[purpose] || !env.isRc14ProjectedImage(path)) continue;
-      const key = purpose + ":" + path;
-      const references = managedArtwork.get(key) ?? new Map();
-      references.set(artwork[purpose].sha256,artwork[purpose]);
-      managedArtwork.set(key,references);
-    }
-  }
   const spellOutcomes = new Map();
   function recordSpells(outcomes, actor) {
     const spells = actor.getFlag(SID,"spells26") ?? [];
@@ -314,10 +284,7 @@ export async function installRc14Actors(plan, env, title) {
           resolvedItems.set(item._id,item._id); createdItems.add(item._id);
         }
         if (row.magic) recordSpells(row.magic,candidate);
-        for (const [purpose,binding] of Object.entries(row.artwork)) {
-          report.artwork.push({sourceActorId:row.sourceActorId,purpose,sourcePath:binding.sourcePath,
-            sha256:binding.sha256,status:"created"});
-        }
+        row.recordArtwork(candidate,true);
         report.created++;
         if (row.protectedActor) report.protected++;
       } catch (error) {
@@ -334,79 +301,16 @@ export async function installRc14Actors(plan, env, title) {
     env.progress?.("Installing NPCs " + (index + 1) + " / " + plan.actors.length);
     try {
       const current = {portrait:saved?.img, token:saved?.prototypeToken?.texture?.src};
-      const selected = {portrait:isDefault(current.portrait), token:isDefault(current.token)};
-      const previous = saved && !entry.protectedActor && env.previousRc14Artwork ?
-        await env.previousRc14Artwork(entry.sourceActorId) : {};
-      const repair = new Set();
-      const matched = new Set();
-      if (saved && !entry.protectedActor && artwork.token && env.renderLegacyRc14Artwork &&
-          (["portrait","token"].some(purpose=>!selected[purpose] && env.isRc14ProjectedImage(current[purpose])))) {
-        const old = await env.renderLegacyRc14Artwork({token:artwork.token}, {token:true});
-        for (const purpose of ["portrait","token"]) {
-          if (artwork[purpose] && !selected[purpose] && env.isRc14ProjectedImage(current[purpose])) {
-            selected[purpose] = await env.matchesRc14ProjectedImage(current[purpose],old.token);
-          }
-        }
-        if (artwork.portrait && !selected.portrait && current.portrait === current.token) {
-          const projected = await env.prepareGapReferenceImages({token:artwork.token}, {token:true});
-          selected.portrait = await env.matchesRc14ProjectedImage(current.portrait,projected.token);
-        }
-      }
-      if (saved && !entry.protectedActor && env.previousRc14Artwork) {
-        const comparison = Object.fromEntries(Object.keys(artwork).map(purpose => [purpose,
-          Boolean(!selected[purpose] && previous[purpose] && previous[purpose].sha256 !== artwork[purpose].sha256 &&
-            env.isRc14ProjectedImage(current[purpose]))]));
-        if (Object.values(comparison).some(Boolean)) {
-          const previousImages = await env.renderPreviousRc14Artwork(previous, comparison, true);
-          for (const purpose of Object.keys(previousImages)) {
-            selected[purpose] ||= await env.matchesRc14ProjectedImage(current[purpose], previousImages[purpose]);
-          }
-          if (comparison.token && !selected.token) {
-            const previousToken = await env.renderPreviousRc14Artwork(previous, {token:true}, false);
-            selected.token = await env.matchesRc14ProjectedImage(current.token, previousToken.token);
-          }
-          const confirm = Object.fromEntries(Object.keys(comparison).map(purpose=>[purpose,comparison[purpose]&&!selected[purpose]]));
-          const incoming = await env.prepareGapReferenceImages(artwork,confirm);
-          for (const [purpose,expected] of Object.entries(incoming)) {
-            if (await env.matchesRc14ProjectedImage(current[purpose],expected)) matched.add(purpose);
-          }
-        }
-      }
-      if (saved && env.matchesRc14ProjectedImage) for (const [purpose, binding] of Object.entries(artwork)) {
-        const shared = managedArtwork.get(purpose + ":" + current[purpose]);
-        if (selected[purpose] || !shared || shared.size < 2) continue;
-        const projected = await env.prepareGapReferenceImages({[purpose]:binding},{[purpose]:true});
-        if (await env.matchesRc14ProjectedImage(current[purpose],projected[purpose])) {
-          matched.add(purpose);
-          continue;
-        }
-        for (const [sha, donor] of shared) {
-          if (sha === binding.sha256) continue;
-          const other = await env.prepareGapReferenceImages({[purpose]:donor},{[purpose]:true});
-          if (!await env.matchesRc14ProjectedImage(current[purpose],other[purpose])) continue;
-          selected[purpose] = true;
-          repair.add(purpose);
-          break;
-        }
-      }
-      const config = await env.prepareGapReferenceImages(artwork, selected);
-      if (saved && env.matchesRc14ProjectedImage) for (const purpose of Object.keys(config)) {
-        if (env.isRc14ProjectedImage(current[purpose]) && await env.matchesRc14ProjectedImage(current[purpose],config[purpose])) {
-          matched.add(purpose);
-          delete config[purpose];
-        }
-      }
-      if (saved && env.persistRc14ProjectedImage) for (const [purpose,image] of Object.entries(config)) {
-        config[purpose] = await env.persistRc14ProjectedImage(purpose,image);
-      }
-      const recordArtwork = () => {
-        for (const [purpose,binding] of Object.entries(artwork)) {
-          const sourceChanged = previous[purpose] && previous[purpose].sha256 !== binding.sha256;
+      const installed = await env.installRc14Artwork(artwork);
+      const config = rc14ArtworkChanges(current,installed);
+      const recordArtwork = (actor, created = false) => {
+        for (const [purpose, binding] of Object.entries(artwork)) {
+          const image = installed[purpose];
+          const actual = purpose === "portrait" ? actor.img : actor.prototypeToken?.texture?.src;
+          if (!image || actual !== image.path) throw Error("The Actor did not retain the approved GAP " + purpose + ".");
           report.artwork.push({sourceActorId:entry.sourceActorId,purpose,sourcePath:binding.sourcePath,sha256:binding.sha256,
-            status:config[purpose] ? "updated" :
-              matched.has(purpose) || !sourceChanged && env.isRc14ProjectedImage?.(current[purpose]) ? "retained" :
-                sourceChanged ? "conflict" : "local",
-            ...(repair.has(purpose) && {reason:"Shared import image matched the approved projection for a different source Actor."})});
+            path:actual,projectionSha256:image.sha256,width:image.width,height:image.height,
+            status:created ? "created" : config[purpose] ? "updated" : "retained"});
         }
       };
       check();
@@ -447,7 +351,7 @@ export async function installRc14Actors(plan, env, title) {
         }
         if (entry.protectedActor && !saved.getFlag(ID,"gapRc14ProtectionSelected")) changes["flags."+ID+".gapRc14ProtectionSelected"] = true;
         if (Object.keys(changes).length) await saved.update(changes);
-        recordArtwork();
+        recordArtwork(saved);
         if (config.token && current.token !== saved.prototypeToken?.texture?.src) {
           report.tokenArtwork.set(saved.id,{before:current.token,after:saved.prototypeToken.texture.src});
         }
@@ -524,7 +428,7 @@ export async function installRc14Actors(plan, env, title) {
         }
         check();
         pending.push({document:fresh, protectedActor:entry.protectedActor, magic:magic?.outcomes,
-          sourceActorId:entry.sourceActorId,artwork});
+          recordArtwork});
         if (pending.length >= 8) await flush();
       }
     } catch (error) {

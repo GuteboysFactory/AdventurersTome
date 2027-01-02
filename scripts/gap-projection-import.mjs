@@ -18,7 +18,6 @@ export function earlierRc14ArchiveRevisions(revision) {
   const index = archiveRevisions.indexOf(revision);
   return index < 0 ? [] : [...archiveRevisions.slice(0,index).reverse(),undefined];
 }
-const defaultPortraits = new Set(["icons/svg/mystery-man.svg", "systems/genesys-vtt/assets/items/v1775/actor-human.svg"]);
 const characteristicKeys = ["brawn", "agility", "intellect", "cunning", "willpower", "presence"];
 
 function one(rows, match) {
@@ -158,12 +157,10 @@ export async function installGapReference(reference, packId, env) {
     throw Error("An earlier Actor occupies the reference UUID. Use a fresh test world. Existing Actors are preserved.");
   }
   if (!env.canWrite() || !env.canWriteGapReference()) throw Error("GM access changed.");
-  const portraitDefault = !prior?.img || defaultPortraits.has(prior.img);
-  const tokenDefault = !prior?.prototypeToken?.texture?.src || defaultPortraits.has(prior.prototypeToken.texture.src);
-  const artwork = await env.prepareGapReferenceImages?.(reference.artwork, {portrait: portraitDefault, token: tokenDefault}) ?? {};
+  const artwork = await env.prepareGapReferenceImages?.(reference.artwork, {portrait:true,token:true}) ?? {};
   if (!env.canWrite() || !env.canWriteGapReference()) throw Error("GM access changed.");
-  const artworkData = {...(artwork.portrait && {img: artwork.portrait}),
-    ...(artwork.token && {"prototypeToken.texture.src": artwork.token})};
+  const artworkData = {...(artwork.portrait && artwork.portrait !== prior?.img && {img: artwork.portrait}),
+    ...(artwork.token && artwork.token !== prior?.prototypeToken?.texture?.src && {"prototypeToken.texture.src": artwork.token})};
   const actor = prior ?? await env.create("Actor", {...data, ...(artwork.portrait && {img: artwork.portrait}),
     ...(artwork.token && {prototypeToken: {texture: {src: artwork.token}}})});
   if (prior && Object.keys(artworkData).length) await prior.update(artworkData);
